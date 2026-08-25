@@ -1196,7 +1196,7 @@ checkWhileGetoptsCase = CommandCheck (Exactly "getopts") f
             (T_WhileExpression _ _ body) <- findFirst whileLoop (NE.toList path)
             T_CaseExpression id var list <- mapMaybe findCase body !!! 0
 
-            -- Make sure getopts name and case variable matches
+            -- Make sure getopts name and case variable match
             [T_DollarBraced _ _ bracedWord] <- return $ getWordParts var
             [T_Literal _ caseVar] <- return $ getWordParts bracedWord
             guard $ caseVar == getoptsVar

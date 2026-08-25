@@ -299,7 +299,7 @@ mayBecomeMultipleArgs t = willBecomeMultipleArgs t || f False t
     f quoted (T_NormalWord _ parts) = any (f quoted) parts
     f _ _ = False
 
--- Is it certain that this word will becomes multiple words?
+-- Is it certain that this word will become multiple words?
 willBecomeMultipleArgs t = willConcatInAssignment t || f t
   where
     f T_Extglob {} = True

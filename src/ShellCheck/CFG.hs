@@ -153,7 +153,7 @@ data CFStringPart =
     CFStringLiteral String
     -- The contents of a variable, like $foo (may not be a string)
     | CFStringVariable String
-    -- An value that is unknown but an integer
+    -- A value that is unknown but an integer
     | CFStringInteger
     -- An unknown string value, for things we can't handle
     | CFStringUnknown
@@ -843,7 +843,7 @@ build t = do
 
         T_Redirecting _ redirs cmd -> do
             -- For simple commands, this is the other way around in bash
-            -- We do it in this order for comound commands like { x=name; } > "$x"
+            -- We do it in this order for compound commands like { x=name; } > "$x"
             redir <- sequentially redirs
             body <- build cmd
             linkRange redir body
@@ -1283,7 +1283,7 @@ inlineSubshells graph = relinkedGraph
         let
             -- Link CFExecuteSubshell to the CFEntryPoint
             subshellToStart = (incoming, node, label, [(CFEFlow, start)])
-            -- Link the subshell exit to the
+            -- Link the subshell exit to the following nodes.
             endToNexts = (endIncoming, endNode, endLabel, outgoing)
             (endIncoming, endNode, endLabel, _) = context graph end
         in
