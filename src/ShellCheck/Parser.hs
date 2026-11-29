@@ -464,7 +464,7 @@ withAnnotations anns p =
     if null anns then p else withContext (ContextAnnotation anns) p
 
 readConditionContents single =
-    readCondContents `attempting` lookAhead (do
+    (readBangComparison <|> readCondContents) `attempting` lookAhead (do
                                 pos <- getPosition
                                 s <- readVariableName
                                 spacing1
@@ -698,11 +698,33 @@ readConditionContents single =
 
     readCondNot = do
         start <- startSpan
-        if single then void (try (readRegularOrEscaped (string "!"))) else void (char '!')
+        if single
+            then try $ do
+                readRegularOrEscaped (string "!")
+                -- A ! with nothing after it is a string, as in [ '!' ] or [ x -a '!' ]
+                notFollowedBy2 $ spacing >> char ']'
+            else void (char '!')
         id <- endSpan start
         spacingOrLf
         expr <- readCondExpr
         return $ TC_Unary id typ "!" expr
+
+    -- With three arguments and a string operator in the middle, test compares
+    -- strings, so the ! in [ '!' = "$x" ] is a string and not a negation
+    readBangComparison = do
+        guard single
+        forgetOnFailure $ do
+            lookAhead $ do
+                readRegularOrEscaped (string "!")
+                spacing1
+                readRegularOrEscaped . choice $ map (try . string) stringOps
+                spacing1
+            comparison <- readCondNullaryOrBinary
+            lookAhead $ char ']'
+            return comparison
+      where
+        -- -eq, -nt and the like are left out: ! is not a number or a likely file
+        stringOps = filter (not . ("-" `isPrefixOf`)) binaryTestOps
 
     readCondExpr =
       readCondGroup <|> readCondUnaryExp <|> readCondNullaryOrBinary
@@ -949,6 +971,19 @@ prop_readCondition26 = isOk readScript "[[ foo ]]\\\n && bar"
 prop_readCondition27 = not $ isOk readConditionCommand "[[ x ]] foo"
 prop_readCondition28 = isOk readCondition "[[ x = [\"$1\"] ]]"
 prop_readCondition29 = isOk readCondition "[[ x = [*] ]]"
+prop_readCondition29a = isOk readCondition "[ '!' = \"$x\" ]"
+prop_readCondition29b = isOk readCondition "[ \\! = \"$x\" ]"
+prop_readCondition29c = isOk readCondition "[ ! = \"$x\" ]"
+prop_readCondition29d = isOk readCondition "[ \"!\" != \"$x\" ]"
+prop_readCondition29e = isOk readCondition "[ \\! \\< \"$x\" ]"
+prop_readCondition29f = isOk readCondition "[ ! = \"$x\" \\\n ]"
+prop_readCondition29g = isOk readCondition "[ '!' ]"
+prop_readCondition29h = isOk readCondition "[ ! ]"
+prop_readCondition29i = isOk readCondition "[ x -a '!' ]"
+prop_readCondition29j = isOk readCondition "[ ! ')' ]"
+prop_readCondition29k = isOk readCondition "[ ! ! = \"$x\" ]"
+prop_readCondition29l = isOk readCondition "[ \\! \"$a\" = \"$b\" ]"
+prop_readCondition29m = isOk readCondition "[[ '!' == \"$x\" ]]"
 prop_readCondition30 = isOk readCondition "[ \\! \\( -e foo -a -e bar \\) ]"
 
 readCondition = called "test expression" $ do
