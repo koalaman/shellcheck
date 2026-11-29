@@ -700,7 +700,12 @@ readConditionContents single =
         start <- startSpan
         if single
             then try $ do
-                readRegularOrEscaped (string "!")
+                void (char '!') <|> do
+                    readEscaped (string "!")
+                    -- A quoted ! glued to more text is part of a word, as in [ '!'"$x" = y ]
+                    lookAhead $ do
+                        many (try $ string "\\\n")
+                        void linewhitespace <|> void (char '\n')
                 -- A ! with nothing after it is a string, as in [ '!' ] or [ x -a '!' ]
                 notFollowedBy2 $ spacing >> char ']'
             else void (char '!')
@@ -984,6 +989,13 @@ prop_readCondition29j = isOk readCondition "[ ! ')' ]"
 prop_readCondition29k = isOk readCondition "[ ! ! = \"$x\" ]"
 prop_readCondition29l = isOk readCondition "[ \\! \"$a\" = \"$b\" ]"
 prop_readCondition29m = isOk readCondition "[[ '!' == \"$x\" ]]"
+prop_readCondition29n = isOk readCondition "[ '!'\"$x\" = '!foo' ]"
+prop_readCondition29o = isOk readCondition "[ \\!x = y ]"
+prop_readCondition29p = isOk readCondition "[ \"!\"x ]"
+prop_readCondition29q = isOk readCondition "[ '!'\\\n \"$x\" = y ]"
+prop_readCondition29r = isWarning readCondition "[ !x = y ]"
+prop_readCondition29s = isOk readCondition "[ '!'\\\nx = y ]"
+prop_readCondition29t = isWarning readCondition "[ '!'\n-f x ]"
 prop_readCondition30 = isOk readCondition "[ \\! \\( -e foo -a -e bar \\) ]"
 
 readCondition = called "test expression" $ do
