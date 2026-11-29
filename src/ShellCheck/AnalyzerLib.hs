@@ -234,7 +234,8 @@ makeParameters spec = params
                 Ksh  -> True,
         hasInheritErrexit =
             case shellType params of
-                Bash -> isOptionSet "inherit_errexit" root
+                -- POSIX mode enables inherit_errexit by default in Bash.
+                Bash -> isOptionSet "inherit_errexit" root || isOptionSet "posix" root
                 Dash -> True
                 BusyboxSh -> True
                 Sh   -> True
@@ -296,8 +297,8 @@ containsSetOption opt root = isNothing $ doAnalysis (guard . not . isOptionSet) 
         case t of
             T_SimpleCommand {}  ->
                 t `isUnqualifiedCommand` "set" &&
-                    (opt `elem` oversimplify t ||
-                        "o" `elem` map snd (getAllFlags t))
+                    opt `elem` oversimplify t &&
+                    "o" `elem` map snd (getAllFlags t)
             _ -> False
 
 containsShopt shopt root =
@@ -307,7 +308,8 @@ containsShopt shopt root =
             case t of
                 T_SimpleCommand {}  ->
                     t `isUnqualifiedCommand` "shopt" &&
-                        (shopt `elem` oversimplify t)
+                        shopt `elem` oversimplify t &&
+                        "s" `elem` map snd (getAllFlags t)
                 _ -> False
 
 -- Does this script mention 'shopt -s $opt' or 'set -o $opt' anywhere?
