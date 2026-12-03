@@ -456,7 +456,7 @@ long list of wonderful contributors.
 
 # COPYRIGHT
 
-Copyright 2012-2025, Vidar Holen and contributors.
+Copyright 2012-2026, Vidar Holen and contributors.
 Licensed under the GNU General Public License version 3 or later,
 see https://gnu.org/licenses/gpl.html
 

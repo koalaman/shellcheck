@@ -1,4 +1,4 @@
-## Git
+## v0.12.0 - 2026-12-02
 ### Added
 - Add `--files-from` option to read input files from a file
 - Add `--extended-analysis=local` directive/flag to run dataflow analysis
