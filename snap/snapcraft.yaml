@@ -40,6 +40,11 @@ parts:
     source: .
     build-packages:
       - cabal-install
+    stage-packages:
+      # GHC's runtime system is linked against libnuma, which is not
+      # shipped in the core26 base. Without it, the binary fails with:
+      #   error while loading shared libraries: libnuma.so.1
+      - libnuma1
     override-build: |
       # Give ourselves enough memory to build
       fallocate -l 2G /tmp/swap
