@@ -1,3 +1,13 @@
+## Git
+### Added
+
+### Changed
+
+### Fixed
+
+### Added
+
+
 ## v0.12.0 - 2026-12-02
 ### Added
 - Add `--files-from` option to read input files from a file
