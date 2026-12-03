@@ -852,6 +852,10 @@ prop_checkPrintfVar20 = verifyNot checkPrintfVar "printf '%d %(%s)T' 42"
 prop_checkPrintfVar21 = verify checkPrintfVar "printf '%d %(%s)T'"
 prop_checkPrintfVar22 = verify checkPrintfVar "printf '%s\n%s' foo"
 prop_checkPrintfVar23 = verifyNot checkPrintfVar "printf -vTODAY '%(%Y)T'"
+prop_checkPrintfVar24 = verifyNot checkPrintfVar "printf '%.4(%H:%M)T' -1"
+prop_checkPrintfVar25 = verifyNot checkPrintfVar "printf '%s %-20(%F %T)T\\n' foo"
+prop_checkPrintfVar26 = verify checkPrintfVar "printf '%10(%F)T %s\\n' -1"
+prop_checkPrintfVar27 = verifyNot checkPrintfVar "printf '%5.*f %s\\n' 2 3.14 foo"
 
 checkPrintfVar = CommandCheck (Exactly "printf") (f . arguments) where
     f (doubledash:rest) | getLiteralString doubledash == Just "--" = f rest
@@ -903,6 +907,12 @@ prop_checkGetPrintfFormats7 = getPrintfFormats "%s\n%s" == "ss"
 prop_checkGetPrintfFormats8 = getPrintfFormats "%ld" == "d"
 prop_checkGetPrintfFormats9 = getPrintfFormats "%lld" == "d"
 prop_checkGetPrintfFormats10 = getPrintfFormats "%Q" == "Q"
+prop_checkGetPrintfFormats11 = getPrintfFormats "%.4(%H:%M)T" == "T"
+prop_checkGetPrintfFormats12 = getPrintfFormats "%0-20.10(%F %T)T%s" == "Ts"
+prop_checkGetPrintfFormats13 = getPrintfFormats "%*.*(%F)T" == "**T"
+prop_checkGetPrintfFormats14 = getPrintfFormats "%5.*f" == "*f"
+prop_checkGetPrintfFormats15 = getPrintfFormats "%dd%5d" == "dd"
+prop_checkGetPrintfFormats16 = getPrintfFormats "100% (%s" == "s"
 getPrintfFormats = getFormats
   where
     -- Get the arguments in the string as a string of type characters,
@@ -911,10 +921,6 @@ getPrintfFormats = getFormats
     getFormats string =
         case string of
             '%':'%':rest -> getFormats rest
-            '%':'(':rest ->
-                case dropWhile (/= ')') rest of
-                    ')':c:trailing -> c : getFormats trailing
-                    _ -> ""
             '%':rest -> regexBasedGetFormats rest
             _:rest -> getFormats rest
             [] -> ""
@@ -924,16 +930,22 @@ getPrintfFormats = getFormats
             Just [width, precision, len, typ, rest, _] ->
                 (if width == "*" then "*" else "") ++
                 (if precision == "*" then "*" else "") ++
-                typ ++ getFormats rest
+                (if typ == "(" then getTimeFormat rest else typ ++ getFormats rest)
             Nothing -> take 1 rest ++ getFormats rest
       where
         -- constructed based on specifications in "man printf"
-        re = mkRegex "^#?-?\\+? ?0?(\\*|\\d*)\\.?(\\d*|\\*)(hh|h|l|ll|q|L|j|z|Z|t)?([diouxXfFeEgGaAcsbqQSC])((\n|.)*)"
-        --             \____ _____/\___ ____/   \____ ____/\__________ ___________/\___________ ___________/\___ ___/
-        --                  V          V             V                V                        V                V
-        --                flags    field width  precision        length modifier      format character         rest
+        re = mkRegex "^[-#+ 0']*(\\*|[0-9]*)\\.?([0-9]*|\\*)(hh|h|l|ll|q|L|j|z|Z|t)?([diouxXfFeEgGaAcsbqQSC(])((\n|.)*)"
+        --             \___ ___/\____ _____/   \_____ _____/\__________ ___________/\____________ ___________/\___ ___/
+        --                 V         V               V                 V                         V                V
+        --               flags  field width      precision       length modifier         format character        rest
         -- field width and precision can be specified with an '*' instead of a digit,
         -- in which case printf will accept one more argument for each '*' used
+
+    -- Skip to the end of a time format like "%(%H:%M)T", given what follows the "("
+    getTimeFormat rest =
+        case dropWhile (/= ')') rest of
+            ')':c:trailing -> c : getFormats trailing
+            _ -> getFormats rest
 
 
 prop_checkUuoeCmd1 = verify checkUuoeCmd "echo $(date)"
