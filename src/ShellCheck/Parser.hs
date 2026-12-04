@@ -2179,10 +2179,13 @@ prop_readSimpleCommand12 = isWarning readSimpleCommand "elsif foo"
 prop_readSimpleCommand13 = isWarning readSimpleCommand "ElseIf foo"
 prop_readSimpleCommand14 = isWarning readSimpleCommand "elseif[$i==2]"
 prop_readSimpleCommand15 = isWarning readSimpleCommand "trap 'foo\"bar' INT"
-prop_readSimpleCommand16 = isOk readSimpleCommand "builtin export foo=(bar baz)"
-prop_readSimpleCommand17 = isOk readSimpleCommand "builtin declare -a foo=(bar baz)"
+prop_readSimpleCommand16 = isNotOk readSimpleCommand "builtin export foo=(bar baz)"
+prop_readSimpleCommand17 = isNotOk readSimpleCommand "builtin declare -a foo=(bar baz)"
 prop_readSimpleCommand18 = isNotOk readSimpleCommand "builtin echo foo=(bar baz)"
 prop_readSimpleCommand19 = isNotOk readSimpleCommand "echo export foo=(bar baz)"
+prop_readSimpleCommand20 = isOk readSimpleCommand "builtin export foo=bar"
+prop_readSimpleCommand21 = isOk readSimpleCommand "builtin let x=1+2 'y = x * 2'"
+prop_readSimpleCommand22 = isOk readSimpleCommand "builtin let"
 readSimpleCommand = called "simple command" $ do
     prefix <- option [] readCmdPrefix
     skipAnnotationAndWarn
@@ -2202,14 +2205,16 @@ readSimpleCommand = called "simple command" $ do
             firstArgument <- if isCommand ["builtin"] cmd
                 then ignoreProblemsOf . optionMaybe . try . lookAhead $ readCmdWord
                 else return Nothing
-            suffix <- option [] $ getParser readCmdSuffix
-                    -- If `export` or other modifier commands are called with `builtin` we have to look at the first argument
-                    (fromMaybe cmd firstArgument) [
-                        (["declare", "export", "local", "readonly", "typeset"], readModifierSuffix),
-                        (["time"], readTimeSuffix),
-                        (["let"], readLetSuffix),
-                        (["eval"], readEvalSuffix)
-                    ]
+            suffix <- option [] $
+                case firstArgument of
+                    -- `builtin let` and `builtin eval` take the same arguments as `let` and `eval`.
+                    -- `builtin export foo=bar` is not special: bash expands foo=bar as a plain word,
+                    -- and the analysis reads it as an assignment from there.
+                    Just builtin | isCommand ["let", "eval"] builtin -> do
+                        name <- readCmdWord
+                        args <- option [] $ getParser readCmdSuffix builtin suffixParsers
+                        return $ name : args
+                    _ -> getParser readCmdSuffix cmd suffixParsers
 
             id1 <- getNextIdSpanningTokenList (prefix ++ (cmd:suffix))
             id2 <- getNewIdFor id1
@@ -2222,6 +2227,12 @@ readSimpleCommand = called "simple command" $ do
                         return result
                 _ -> return result
   where
+    suffixParsers = [
+        (["declare", "export", "local", "readonly", "typeset"], readModifierSuffix),
+        (["time"], readTimeSuffix),
+        (["let"], readLetSuffix),
+        (["eval"], readEvalSuffix)
+        ]
     isCommand strings (T_NormalWord _ [T_Literal _ s]) = s `elem` strings
     isCommand _ _ = False
     getParser def cmd [] = def

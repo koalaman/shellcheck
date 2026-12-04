@@ -1368,6 +1368,7 @@ checkCatastrophicRm = CommandCheck (Basename "rm") $ \t -> do
 
 prop_checkLetUsage1 = verify checkLetUsage "let a=1"
 prop_checkLetUsage2 = verifyNot checkLetUsage "(( a=1 ))"
+prop_checkLetUsage3 = verify checkLetUsage "builtin let a=1"
 checkLetUsage = CommandCheck (Exactly "let") f
   where
     f t = whenShell [Bash,Ksh] $ do
@@ -1567,6 +1568,9 @@ prop_checkMaskedReturns12 = verify (checkMaskedReturns "typeset") "typeset -r x=
 prop_checkMaskedReturns13 = verify (checkMaskedReturns "typeset") "f() { typeset -g x=$(false); }"
 prop_checkMaskedReturns14 = verify (checkMaskedReturns "declare") "declare x=${ false; }"
 prop_checkMaskedReturns15 = verify (checkMaskedReturns "declare") "f() { declare x=$(false); }"
+prop_checkMaskedReturns16 = verify (checkMaskedReturns "local") "f() { builtin local a=\"$(false)\"; }"
+prop_checkMaskedReturns17 = verify (checkMaskedReturns "local") "f() { local \"a=$(false)\"; }"
+prop_checkMaskedReturns18 = verifyNot (checkMaskedReturns "local") "f() { local \"$(false)\"; }"
 checkMaskedReturns str = CommandCheck (Exactly str) checkCmd
   where
     checkCmd t = do
@@ -1591,6 +1595,9 @@ checkMaskedReturns str = CommandCheck (Exactly str) checkCmd
 
     checkArgs (T_Assignment id _ _ _ word) | any hasReturn $ getWordParts word =
         warn id 2155 "Declare and assign separately to avoid masking return values."
+    -- local "x=$(false)" or builtin local x=$(false), parsed as a plain word
+    checkArgs t | isJust (getAssignedNameFromWord t) && any hasReturn (getWordParts t) =
+        warn (getId t) 2155 "Declare and assign separately to avoid masking return values."
     checkArgs _ = return ()
 
     isLocalInFunction = (`elem` ["local", "declare", "typeset"])
