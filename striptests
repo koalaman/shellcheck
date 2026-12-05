@@ -40,7 +40,7 @@ detestify() {
     # Delete tests
     /^prop_/ { state = 1; next; }
 
-    # ..and any blank lines following them.
+    # ..and any indented lines following them.
     state == 1 && /^ / { next; }
 
     # Template Haskell marker
@@ -60,7 +60,7 @@ then
   exit 1
 fi
 
-if [[ -d '.git' ]] && ! git diff --exit-code > /dev/null 2>&1
+if [[ -d '.git' ]] && git --version > /dev/null && ! git diff --exit-code > /dev/null 2>&1
 then
   echo "You have local changes! These may be overwritten." >&2
   exit 2

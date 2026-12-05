@@ -1,5 +1,17 @@
 ## Git
 ### Added
+
+### Changed
+
+### Fixed
+- `disable` directives now apply to all commands on the same line, so that
+  e.g. `# shellcheck disable=SC2086` followed by `foo; bar` silences both
+
+### Added
+
+
+## v0.12.0 - 2026-12-02
+### Added
 - Add `--files-from` option to read input files from a file
 - Add `--extended-analysis=local` directive/flag to run dataflow analysis
   on the current script only, without considering any `source`d includes.
@@ -37,8 +49,6 @@
 - SC2317: No longer reports commands as unreachable when a `case` catch-all
   is followed by `;;&` and a non-default final clause
 - SC3001: busybox sh now considered to support `<(process substitution)`
-- `disable` directives now apply to all commands on the same line, so that
-  e.g. `# shellcheck disable=SC2086` followed by `foo; bar` silences both
 
 ### Removed
 - SC3003: removed since ANSI C string is specified in POSIX.1-2024

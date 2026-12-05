@@ -697,6 +697,11 @@ readConditionContents single =
         return term
 
     readCondNot = do
+        notFollowedBy2 $ do
+            readEscaped $ string "!"
+            spacingOrLf
+            choice $ map (try . string) binaryTestOps
+
         start <- startSpan
         if single then void (try (readRegularOrEscaped (string "!"))) else void (char '!')
         id <- endSpan start
@@ -950,6 +955,13 @@ prop_readCondition27 = not $ isOk readConditionCommand "[[ x ]] foo"
 prop_readCondition28 = isOk readCondition "[[ x = [\"$1\"] ]]"
 prop_readCondition29 = isOk readCondition "[[ x = [*] ]]"
 prop_readCondition30 = isOk readCondition "[ \\! \\( -e foo -a -e bar \\) ]"
+prop_readCondition31 = isOk readCondition "[ '!' = $x ]"
+prop_readCondition32 = isOk readCondition "[ \"!\" = $x ]"
+prop_readCondition33 = isOk readCondition "[ \\! = $x ]"
+prop_readCondition34 = isWarning readCondition "[ !x = $x ]"
+prop_readCondition35 = isWarning readCondition "[ \\!x = $x ]"
+prop_readCondition36 = isWarning readCondition "[ '!'x = $x ]"
+prop_readCondition37 = isOk readCondition "[ '!' x = $x ]"
 
 readCondition = called "test expression" $ do
     opos <- getPosition
