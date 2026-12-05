@@ -4,6 +4,8 @@
 ### Changed
 
 ### Fixed
+- `disable` directives now apply to all commands on the same line, so that
+  e.g. `# shellcheck disable=SC2086` followed by `foo; bar` silences both
 
 ### Added
 
