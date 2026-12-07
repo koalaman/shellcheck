@@ -139,6 +139,7 @@ nodeChecks = [
     ,checkGlobbedRegex
     ,checkTestRedirects
     ,checkBadParameterSubstitution
+    ,checkBadParameterOperator
     ,checkPS1Assignments
     ,checkBackticks
     ,checkInexplicablyUnquoted
@@ -1875,8 +1876,14 @@ prop_checkBadParameterSubstitution8 = verify checkBadParameterSubstitution "${$(
 prop_checkBadParameterSubstitution9 = verifyNot checkBadParameterSubstitution "$# ${#} $! ${!} ${!#} ${#!}"
 prop_checkBadParameterSubstitution10 = verify checkBadParameterSubstitution "${'foo'}"
 prop_checkBadParameterSubstitution11 = verify checkBadParameterSubstitution "${${x%.*}##*/}"
+prop_checkBadParameterSubstitution12 = verify checkBadParameterSubstitution "${+}"
+prop_checkBadParameterSubstitution13 = verify checkBadParameterSubstitution "${:}"
+prop_checkBadParameterSubstitution14 = verify checkBadParameterSubstitution "${:-x}"
+prop_checkBadParameterSubstitution15 = verifyNot checkBadParameterSubstitution "${-} ${--x} ${-+x} ${-:-x}"
+prop_checkBadParameterSubstitution16 = verify checkBadParameterSubstitution "${%x}"
+prop_checkBadParameterSubstitution17 = verifyNot checkBadParameterSubstitution "#!/bin/ksh\necho \"${%x}\""
 
-checkBadParameterSubstitution _ t =
+checkBadParameterSubstitution params t =
     case t of
         (T_DollarBraced i _ (T_NormalWord _ contents@(first:_))) ->
             if isIndirection contents
@@ -1886,28 +1893,10 @@ checkBadParameterSubstitution _ t =
 
   where
 
-    isIndirection vars =
-        let list = mapMaybe isIndirectionPart vars in
-            not (null list) && and list
-
-    isIndirectionPart t =
-        case t of T_DollarExpansion {} ->  Just True
-                  T_Backticked {} ->       Just True
-                  T_DollarBraced {} ->     Just True
-                  T_DollarArithmetic {} -> Just True
-                  T_Literal _ s -> if all isVariableChar s
-                                    then Nothing
-                                    else Just False
-                  _ -> Just False
-
     checkFirst t =
         case t of
-            T_Literal id (c:_) ->
-                if isVariableChar c || isSpecialVariableChar c
-                then return ()
-                else err id 2296 $ "Parameter expansions can't start with " ++ e4m [c] ++ ". Double check syntax."
-
-            T_ParamSubSpecialChar {} -> return ()
+            T_Literal id (c:_) -> checkFirstChar id c
+            T_ParamSubSpecialChar id (c:_) -> checkFirstChar id c
 
             T_DoubleQuoted id [T_Literal _ s] | isVariable s ->
                 err id 2297 "Double quotes must be outside ${}: ${\"invalid\"} vs \"${valid}\"."
@@ -1925,6 +1914,11 @@ checkBadParameterSubstitution _ t =
 
             _ -> err (getId t) 2301 $ "Parameter expansion starts with unexpected " ++ name t ++ ". Double check syntax."
 
+    checkFirstChar id c =
+        unless (isVariableChar c || isSpecialVariableChar c
+                || c == '%' && shellType params == Ksh) $ -- mksh has ${%var}
+            err id 2296 $ "Parameter expansions can't start with " ++ e4m [c] ++ ". Double check syntax."
+
     isVariable str =
         case str of
             [c] -> isVariableStartChar c || isSpecialVariableChar c || isDigit c
@@ -1935,6 +1929,211 @@ checkBadParameterSubstitution _ t =
             T_SingleQuoted {} -> "quotes"
             T_DoubleQuoted {} -> "quotes"
             _ -> "syntax"
+
+-- ${var$n}: only name characters and expansions. SC2082 reports these, so SC2342 skips them.
+isIndirection vars =
+    let list = mapMaybe isIndirectionPart vars in
+        not (null list) && and list
+  where
+    isIndirectionPart t =
+        case t of T_DollarExpansion {} ->  Just True
+                  T_Backticked {} ->       Just True
+                  T_DollarBraced {} ->     Just True
+                  T_DollarArithmetic {} -> Just True
+                  T_Literal _ s -> if all isVariableChar s
+                                    then Nothing
+                                    else Just False
+                  _ -> Just False
+
+
+prop_checkBadParameterOperator1 = verify checkBadParameterOperator "x=${var**}"
+prop_checkBadParameterOperator2 = verify checkBadParameterOperator "echo \"${var!}\""
+prop_checkBadParameterOperator3 = verify checkBadParameterOperator "echo \"${file.txt}\""
+prop_checkBadParameterOperator4 = verifyNot checkBadParameterOperator "#!/bin/ksh\necho \"${file.txt}\""
+prop_checkBadParameterOperator5 = verify checkBadParameterOperator "echo \"${var b}\""
+prop_checkBadParameterOperator6 = verify checkBadParameterOperator "echo \"${1*}\""
+prop_checkBadParameterOperator7 = verify checkBadParameterOperator "echo \"${!var;}\""
+prop_checkBadParameterOperator8 = verify checkBadParameterOperator "echo \"${var:-${other**}}\""
+prop_checkBadParameterOperator9 = verifyNot checkBadParameterOperator "echo \"${var}\" \"${var:-x}\" \"${var-x}\" \"${var:=x}\" \"${var=x}\" \"${var:?x}\" \"${var?x}\" \"${var:+x}\" \"${var+x}\""
+prop_checkBadParameterOperator10 = verifyNot checkBadParameterOperator "echo \"${var#x}\" \"${var##x}\" \"${var%x}\" \"${var%%x}\" \"${var/x/y}\" \"${var//x}\" \"${var:1:2}\" \"${var: -1}\""
+prop_checkBadParameterOperator11 = verifyNot checkBadParameterOperator "echo \"${var^}\" \"${var^^}\" \"${var,}\" \"${var,,}\" \"${var~}\" \"${var~~}\" \"${var@Q}\" \"${var@k}\""
+prop_checkBadParameterOperator12 = verifyNot checkBadParameterOperator "echo \"${arr[@]}\" \"${#var}\" \"${#arr[@]}\" \"${!var}\" \"${!arr[@]}\" \"${!pre*}\" \"${!pre@}\" \"${10}\""
+prop_checkBadParameterOperator13 = verifyNot checkBadParameterOperator "echo \"${@}\" \"${*}\" \"${#}\" \"${!}\" \"${$}\" \"${?}\" \"${-}\" \"${##}\" \"${#@}\""
+prop_checkBadParameterOperator14 = verifyNot checkBadParameterOperator "echo \"${var$n}\" \"${va\\\nr}\""
+prop_checkBadParameterOperator15 = verify checkBadParameterOperator "echo \"${var$}\""
+prop_checkBadParameterOperator16 = verify checkBadParameterOperator "echo \"${varΩ}\""
+prop_checkBadParameterOperator17 = verifyNot checkBadParameterOperator "#!/bin/ksh\necho \"${varΩ}\""
+prop_checkBadParameterOperator18 = verify checkBadParameterOperator "echo \"${arr[}\""
+prop_checkBadParameterOperator19 = verify checkBadParameterOperator "echo \"${arr[0}\""
+prop_checkBadParameterOperator20 = verify checkBadParameterOperator "echo \"${arr[$i}\""
+prop_checkBadParameterOperator21 = verify checkBadParameterOperator "echo \"${arr[]}\""
+prop_checkBadParameterOperator22 = verifyNot checkBadParameterOperator "#!/bin/ksh\necho \"${arr[]}\""
+prop_checkBadParameterOperator23 = verify checkBadParameterOperator "echo \"${var@}\""
+prop_checkBadParameterOperator24 = verify checkBadParameterOperator "echo \"${1@}\""
+prop_checkBadParameterOperator25 = verifyNot checkBadParameterOperator "echo \"${arr[$i]}\" ${arr[\"]\"]} \"${arr[ ]}\" \"${arr[@]:1}\" \"${!arr[@]}\" \"${var:-$}\""
+-- SC2082 and SC2342 give exactly one warning between them
+verifyParameterChecks codes s =
+    verifyCodes (\p t -> checkBadParameterSubstitution p t >> checkBadParameterOperator p t) codes $ "echo \"" ++ s ++ "\""
+prop_checkBadParameterOperator26 = verifyParameterChecks [2342] "${X$}"
+prop_checkBadParameterOperator27 = verifyParameterChecks [2082] "${X$$}"
+prop_checkBadParameterOperator28 = verifyParameterChecks [2342] "${X$$$}"
+prop_checkBadParameterOperator29 = verifyParameterChecks [2082] "${X$$$$}"
+prop_checkBadParameterOperator30 = verifyParameterChecks [2342] "${X$$$$$}"
+prop_checkBadParameterOperator31 = verifyParameterChecks [2342] "${X$X$}"
+prop_checkBadParameterOperator32 = verifyParameterChecks [2082] "${X`cmd`}"
+prop_checkBadParameterOperator33 = verify checkBadParameterOperator "echo \"${var$x:-default}\""
+prop_checkBadParameterOperator34 = verify checkBadParameterOperator "echo \"${var$(cmd)/a/b}\""
+prop_checkBadParameterOperator35 = verify checkBadParameterOperator "echo ${var\"x\"}"
+prop_checkBadParameterOperator36 = verify checkBadParameterOperator "echo ${var'x'}"
+prop_checkBadParameterOperator37 = verify checkBadParameterOperator "echo \"${!var$x}\""
+prop_checkBadParameterOperator38 = verify checkBadParameterOperator "echo \"${var$[1]}\""
+prop_checkBadParameterOperator39 = verifyNot checkBadParameterOperator "echo \"${var$(cmd)}\" \"${var`cmd`}\" \"${var$((1))}\" \"${1$x}\" \"${var${n}_x}\""
+prop_checkBadParameterOperator40 = verifyNot checkBadParameterOperator "echo \"${arr[\"key\"]}\" \"${var:-\"x\"}\" \"${var/'a'/b}\" \"${var:-$'x'}\" \"${var:-$x}\""
+prop_checkBadParameterOperator41 = verifyNot checkBadParameterOperator "#!/bin/ksh93\necho \"${!pre@}\" \"${!pre*}\""
+prop_checkBadParameterOperator42 = verify checkBadParameterOperator "echo \"${@@}\""
+prop_checkBadParameterOperator43 = verify checkBadParameterOperator "echo \"${*@}\""
+prop_checkBadParameterOperator44 = verify checkBadParameterOperator "echo \"${?@}\""
+prop_checkBadParameterOperator45 = verify checkBadParameterOperator "echo \"${**}\""
+prop_checkBadParameterOperator46 = verify checkBadParameterOperator "echo \"${@$x}\""
+prop_checkBadParameterOperator47 = verifyNot checkBadParameterOperator "echo \"${@@Q}\" \"${*@k}\" \"${?@Q}\" \"${@#x}\" \"${@%x}\" \"${@:1}\" \"${@/a/b}\" \"${@^}\" \"${*,,}\" \"${@-x}\" \"${*+x}\" \"${--x}\" \"${-?x}\" \"${??x}\" \"${?:-x}\" \"${!@}\" \"${!*}\""
+prop_checkBadParameterOperator48 = verify checkBadParameterOperator "echo \"${0x}\""
+prop_checkBadParameterOperator49 = verify checkBadParameterOperator "echo \"${!0x*}\""
+prop_checkBadParameterOperator50 = verify checkBadParameterOperator "echo \"${!0x@}\""
+prop_checkBadParameterOperator51 = verify checkBadParameterOperator "echo \"${!0x[*]}\""
+prop_checkBadParameterOperator52 = verify checkBadParameterOperator "echo \"${!0x[@]}\""
+prop_checkBadParameterOperator53 = verify checkBadParameterOperator "echo \"${#0x}\""
+prop_checkBadParameterOperator54 = verify checkBadParameterOperator "echo \"${*PWD}\""
+prop_checkBadParameterOperator55 = verify checkBadParameterOperator "echo \"${?PWD}\""
+prop_checkBadParameterOperator56 = verify checkBadParameterOperator "echo \"${-PWD}\""
+prop_checkBadParameterOperator57 = verify checkBadParameterOperator "echo \"${!!}\""
+prop_checkBadParameterOperator58 = verify checkBadParameterOperator "echo \"${#PWD#}\""
+prop_checkBadParameterOperator59 = verify checkBadParameterOperator "echo \"${#PWD%}\""
+prop_checkBadParameterOperator60 = verify checkBadParameterOperator "echo \"${#var:-x}\""
+prop_checkBadParameterOperator61 = verify checkBadParameterOperator "echo \"${#var*}\""
+prop_checkBadParameterOperator62 = verify checkBadParameterOperator "echo \"${@1}\""
+prop_checkBadParameterOperator63 = verify checkBadParameterOperator "echo \"${@PWD}\""
+prop_checkBadParameterOperator64 = verify checkBadParameterOperator "echo \"${!$}\""
+prop_checkBadParameterOperator65 = verifyNot checkBadParameterOperator "#!/bin/ksh\necho \"${@PWD}\" \"${!!}\" \"${!$}\" \"${#var*}\" \"${#var@}\" \"${#var.x}\""
+prop_checkBadParameterOperator66 = verify checkBadParameterOperator "#!/bin/ksh\necho \"${#PWD#}\""
+prop_checkBadParameterOperator67 = verifyNot checkBadParameterOperator "echo \"${x0}\" \"${01}\" \"${#1}\" \"${#10}\" \"${#_}\" \"${#arr[0]}\" \"${#-x}\" \"${#?x}\" \"${##x}\" \"${#%x}\" \"${#:-x}\" \"${###}\""
+prop_checkBadParameterOperator68 = verifyNot checkBadParameterOperator "#!/bin/sh\necho \"${!#}\" \"${!-}\" \"${!?}\" \"${!-x}\" \"${!?x}\" \"${!:-x}\" \"${!%x}\" \"${!-;}\" \"${!1}\" \"${!x_1}\" \"${!@Q}\""
+prop_checkBadParameterOperator69 = verify checkBadParameterOperator "#!/bin/bash\necho \"${!?x}\""
+prop_checkBadParameterOperator70 = verifyNot checkBadParameterOperator "#!/bin/bash\necho \"${!?}\" \"${!-x}\" \"${!#}\" \"${!@Q}\""
+prop_checkBadParameterOperator71 = verify checkBadParameterOperator "echo \"${#+}\""
+prop_checkBadParameterOperator72 = verify checkBadParameterOperator "echo \"${#:}\""
+prop_checkBadParameterOperator73 = verify checkBadParameterOperator "echo \"${#:*}\""
+prop_checkBadParameterOperator74 = verify checkBadParameterOperator "echo \"${#:@}\""
+prop_checkBadParameterOperator75 = verify checkBadParameterOperator "echo \"${#=}\""
+prop_checkBadParameterOperator76 = verify checkBadParameterOperator "echo \"${#;}\""
+prop_checkBadParameterOperator77 = verify checkBadParameterOperator "echo \"${var:}\""
+prop_checkBadParameterOperator78 = verify checkBadParameterOperator "echo \"${!var:}\""
+prop_checkBadParameterOperator79 = verify checkBadParameterOperator "#!/bin/ksh\necho \"${#:}\""
+prop_checkBadParameterOperator80 = verify checkBadParameterOperator "#!/bin/ksh\necho \"${#:*}\""
+prop_checkBadParameterOperator81 = verifyNot checkBadParameterOperator "#!/bin/ksh\necho \"${#+}\" \"${#%}\" \"${var:}\""
+prop_checkBadParameterOperator82 = verifyNot checkBadParameterOperator "echo \"${#+*}\" \"${#+@}\" \"${#:+}\" \"${#:0}\" \"${#::1}\" \"${#: -1}\" \"${#:$x}\" \"${#%x}\" \"${#/a/b}\""
+prop_checkBadParameterOperator83 = verifyNot checkBadParameterOperator "echo \"${#!}\" \"${#$}\" \"${#?}\" \"${#-}\" \"${#*}\" \"${#@Q}\" \"${#[0]}\""
+prop_checkBadParameterOperator84 = verifyNot checkBadParameterOperator "echo \"${!+}\" \"${!+*}\" \"${!+@}\" \"${!+[*]}\" \"${!+[@]}\""
+prop_checkBadParameterOperator85 = verifyNot checkBadParameterOperator "echo \"${!:+}\" \"${!:+*}\" \"${!:+@}\" \"${!:+[*]}\" \"${!:+[@]}\""
+prop_checkBadParameterOperator86 = verifyNot checkBadParameterOperator "echo \"${var::1}\" \"${var:*}\" \"${var:$x}\" \"${var:\"1\"}\""
+-- SC2296 reports a missing name
+prop_checkBadParameterOperator87 = verifyParameterChecks [2296] "${+}"
+prop_checkBadParameterOperator88 = verifyParameterChecks [2296] "${:}"
+checkBadParameterOperator params t =
+    case t of
+        T_DollarBraced id True (T_NormalWord _ parts) | not (isIndirection parts) ->
+            sequence_ $ do
+                let (prefix, rest) = dropPrefix $ concatMap toLiteral parts
+                (severity, message) <- findProblem prefix $ splitName prefix rest
+                return $ severity id 2342 message
+        _ -> return ()
+  where
+    -- An expansion or quote can't come right after the name either
+    toLiteral part =
+        case part of
+            T_Literal _ s -> s
+            T_ParamSubSpecialChar _ s -> s
+            T_Backticked {} -> "`"
+            T_DoubleQuoted {} -> "\""
+            T_SingleQuoted {} -> "'"
+            _ | isQuoteableExpansion part -> "$"
+            T_DollarArithmetic {} -> "$"
+            T_DollarBracket {} -> "$"
+            T_DollarSingleQuoted {} -> "$"
+            T_DollarDoubleQuoted {} -> "$"
+            _ -> "\0"
+
+    -- ${#var} and ${!var}. ${#}, ${#-x} and the like are about $#, so there # is the name.
+    dropPrefix ('#':s@(c:_)) | isVariableChar c = ('#', s)
+    dropPrefix ('!':s) = ('!', s)
+    dropPrefix s = (' ', s)
+
+    -- The name and what follows it. ${!} and ${!-x} are about $!,
+    -- and so is ${!?x} except in bash.
+    splitName prefix s =
+        case s of
+            c:rest | isVariableStartChar c -> span isVariableChar s
+                   | isDigit c -> span isDigit s
+                   | c `elem` specials -> ([c], rest)
+            _ | prefix == '!' -> ("!", s)
+            _ -> ("", "")
+      where
+        specials
+            | prefix /= '!' = "@*?-#"
+            | shellType params == Bash = "@*?"
+            | otherwise = "@*"
+
+    isKsh = shellType params == Ksh
+
+    -- Only what no shell accepts here, so that new operators keep working
+    findProblem prefix (name, rest) =
+        case rest of
+            -- ${0x} or ${*var}: more name after a number or a special parameter.
+            -- ${!@Q} is left alone, since it can be $! with an operator.
+            c:_ | isVariableChar c && not (prefix == '!' && name == "@") ->
+                if name == "@" && isVariableStartChar c
+                    then ksh93Only "a name after @" -- ${@var} is the type of var
+                    else return (err, "Parameter expansions can't have " ++ [c] ++ " right after " ++ name ++ ". Double check syntax.")
+            '[':index
+                | ']' `notElem` index -> bad "an unclosed ["
+                | "]" `isPrefixOf` index && not isKsh -> bad "an empty []" -- ksh allows ${arr[]}
+            -- unlike ${var@Q} or ${!prefix@}. ksh93 allows ${#var@}
+            "@" | (prefix == ' ' && name /= "#") || (prefix == '#' && not isKsh) -> bad "a lone @"
+            ":" | name == "#" || not isKsh -> bad "a lone :" -- ksh93 allows ${var:}
+            ':':[c] | name == "#" && c `elem` "*@" -> bad rest -- $# is never empty, so the offset always counts
+            [c] | name == "#" && not isKsh && c `elem` "%+,/=^~" -> bad $ "a lone " ++ rest -- mksh allows ${#+}
+            c:_ | isUnexpected prefix name c -> bad $ describe c
+                | prefix == '#' && c `elem` lengthOperators -> return (err,
+                    "Length expansions like ${#var} can't have " ++ describe c ++ " after the name. Double check syntax.")
+                | isKsh93Only c -> ksh93Only $ describe c ++ " after the name"
+            _ -> Nothing
+
+    bad problem = return (err,
+        "Parameter expansions can't have " ++ problem ++ " after the name. Double check syntax.")
+
+    -- ${#var} takes no operator. ksh93 allows ${#var@} and ${#var@@}
+    lengthOperators = "#%+,-/:=?^~" ++ (if isKsh then "" else "@")
+
+    isUnexpected prefix name c =
+        c `elem` "!$&()*;<>\\]{|`\"' \t\n"
+            && not (prefix == '!' && c == '*') -- ${!prefix*}
+            && not (name == "#" && c `elem` "!$*") -- the length of $!, $$ or $*
+            && not (isKsh && prefix == '#' && c == '*') -- ksh93 allows ${#var*}
+            && not (isKsh && name == "!") -- mksh allows ${!!} and ${!$}
+
+    -- ${compound.member}, non-ASCII names and ${@var}. ShellCheck can't tell
+    -- ksh93 from other ksh versions, so these are only reported outside ksh.
+    isKsh93Only c = c == '.' || not (isAscii c)
+    ksh93Only what = do
+        guard $ not isKsh
+        return (warn, "Only ksh93 allows " ++ what ++ ". Double check syntax.")
+
+    describe c =
+        case c of
+            ' ' -> "a space"
+            '\t' -> "a tab"
+            '\n' -> "a line break"
+            '\\' -> "a backslash"
+            _ -> e4m [c]
 
 
 prop_checkInexplicablyUnquoted1 = verify checkInexplicablyUnquoted "echo 'var='value';'"
