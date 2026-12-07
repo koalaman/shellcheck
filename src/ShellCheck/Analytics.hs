@@ -139,6 +139,7 @@ nodeChecks = [
     ,checkGlobbedRegex
     ,checkTestRedirects
     ,checkBadParameterSubstitution
+    ,checkBadParameterOperator
     ,checkPS1Assignments
     ,checkBackticks
     ,checkInexplicablyUnquoted
@@ -1935,6 +1936,84 @@ checkBadParameterSubstitution _ t =
             T_SingleQuoted {} -> "quotes"
             T_DoubleQuoted {} -> "quotes"
             _ -> "syntax"
+
+
+prop_checkBadParameterOperator1 = verify checkBadParameterOperator "x=${var**}"
+prop_checkBadParameterOperator2 = verify checkBadParameterOperator "echo \"${var!}\""
+prop_checkBadParameterOperator3 = verify checkBadParameterOperator "echo \"${file.txt}\""
+prop_checkBadParameterOperator4 = verifyNot checkBadParameterOperator "#!/bin/ksh\necho \"${file.txt}\""
+prop_checkBadParameterOperator5 = verify checkBadParameterOperator "echo \"${var b}\""
+prop_checkBadParameterOperator6 = verify checkBadParameterOperator "echo \"${1*}\""
+prop_checkBadParameterOperator7 = verify checkBadParameterOperator "echo \"${!var;}\""
+prop_checkBadParameterOperator8 = verify checkBadParameterOperator "echo \"${var:-${other**}}\""
+prop_checkBadParameterOperator9 = verifyNot checkBadParameterOperator "echo \"${var}\" \"${var:-x}\" \"${var-x}\" \"${var:=x}\" \"${var=x}\" \"${var:?x}\" \"${var?x}\" \"${var:+x}\" \"${var+x}\""
+prop_checkBadParameterOperator10 = verifyNot checkBadParameterOperator "echo \"${var#x}\" \"${var##x}\" \"${var%x}\" \"${var%%x}\" \"${var/x/y}\" \"${var//x}\" \"${var:1:2}\" \"${var: -1}\""
+prop_checkBadParameterOperator11 = verifyNot checkBadParameterOperator "echo \"${var^}\" \"${var^^}\" \"${var,}\" \"${var,,}\" \"${var~}\" \"${var~~}\" \"${var@Q}\" \"${var@k}\""
+prop_checkBadParameterOperator12 = verifyNot checkBadParameterOperator "echo \"${arr[@]}\" \"${#var}\" \"${#arr[@]}\" \"${!var}\" \"${!arr[@]}\" \"${!pre*}\" \"${!pre@}\" \"${10}\""
+prop_checkBadParameterOperator13 = verifyNot checkBadParameterOperator "echo \"${@}\" \"${*}\" \"${#}\" \"${!}\" \"${$}\" \"${?}\" \"${-}\" \"${##}\" \"${#@}\""
+prop_checkBadParameterOperator14 = verifyNot checkBadParameterOperator "echo \"${var$n}\" \"${va\\\nr}\""
+prop_checkBadParameterOperator15 = verify checkBadParameterOperator "echo \"${var$}\""
+prop_checkBadParameterOperator16 = verify checkBadParameterOperator "echo \"${varΩ}\""
+prop_checkBadParameterOperator17 = verifyNot checkBadParameterOperator "#!/bin/ksh\necho \"${varΩ}\""
+prop_checkBadParameterOperator18 = verify checkBadParameterOperator "echo \"${arr[}\""
+prop_checkBadParameterOperator19 = verify checkBadParameterOperator "echo \"${arr[0}\""
+prop_checkBadParameterOperator20 = verify checkBadParameterOperator "echo \"${arr[$i}\""
+prop_checkBadParameterOperator21 = verify checkBadParameterOperator "echo \"${arr[]}\""
+prop_checkBadParameterOperator22 = verifyNot checkBadParameterOperator "#!/bin/ksh\necho \"${arr[]}\""
+prop_checkBadParameterOperator23 = verify checkBadParameterOperator "echo \"${var@}\""
+prop_checkBadParameterOperator24 = verify checkBadParameterOperator "echo \"${1@}\""
+prop_checkBadParameterOperator25 = verifyNot checkBadParameterOperator "echo \"${arr[$i]}\" ${arr[\"]\"]} \"${arr[ ]}\" \"${arr[@]:1}\" \"${!arr[@]}\" \"${var:-$}\""
+checkBadParameterOperator params t =
+    case t of
+        T_DollarBraced id True (T_NormalWord _ parts) ->
+            sequence_ $ do
+                (indirect, rest) <- dropPrefix $ concatMap toLiteral parts
+                problem <- findProblem indirect $ dropName rest
+                return $ err id 2342 $
+                    "Parameter expansions can't have " ++ problem ++ " after the name. Double check syntax."
+        _ -> return ()
+  where
+    -- Quotes and expansions are left to other checks, like SC2082 for ${var$n}
+    toLiteral part =
+        case part of
+            T_Literal _ s -> s
+            T_ParamSubSpecialChar _ s -> s
+            _ -> "\0"
+
+    -- ${#var} is left alone, since ksh accepts more after the name than other shells
+    dropPrefix ('#':_) = Nothing
+    dropPrefix ('!':s) = return (True, s)
+    dropPrefix s = return (False, s)
+
+    dropName s@(c:_)
+        | isVariableStartChar c = dropWhile isVariableChar s
+        | isDigit c = dropWhile isDigit s
+    dropName _ = ""
+
+    isKsh = shellType params == Ksh
+
+    -- Only what no shell accepts here, so that new operators keep working
+    findProblem indirect rest =
+        case rest of
+            '[':index
+                | ']' `notElem` index -> return "an unclosed ["
+                | "]" `isPrefixOf` index && not isKsh -> return "an empty []" -- ksh allows ${arr[]}
+            "@" | not indirect -> return "a lone @" -- unlike ${var@Q} or ${!prefix@}
+            c:_ | isUnexpected indirect c -> return $ describe c
+            _ -> Nothing
+
+    isUnexpected indirect c =
+        (c `elem` "!$&()*;<>\\]{| \t\n" && not (indirect && c == '*')) -- ${!prefix*}
+        || (c == '.' && not isKsh) -- ksh93 has ${compound.member}
+        || (not (isAscii c) && not isKsh) -- ksh93 allows non-ASCII names
+
+    describe c =
+        case c of
+            ' ' -> "a space"
+            '\t' -> "a tab"
+            '\n' -> "a line break"
+            '\\' -> "a backslash"
+            _ -> e4m [c]
 
 
 prop_checkInexplicablyUnquoted1 = verify checkInexplicablyUnquoted "echo 'var='value';'"
