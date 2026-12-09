@@ -24,10 +24,12 @@ import ShellCheck.Analyzer
 import ShellCheck.ASTLib
 import ShellCheck.Data (shellFromFilename)
 import ShellCheck.EditorConfig
+import ShellCheck.Fixer (applyFix)
 import ShellCheck.Interface
 import ShellCheck.Parser
 
 import Debug.Trace -- DO NOT SUBMIT
+import Data.Array (listArray)
 import Data.Either
 import Data.Functor
 import Data.List
@@ -742,6 +744,38 @@ prop_fullFollowsDataFlowIntoSources = 2317 `elem` result
         csCheckSourced = True,
         csExtendedAnalysis = Just ExtendedAnalysisFull
     }
+
+-- Get the comments with the given code
+commentsFor code src = filter ((== code) . cCode . pcComment) . crComments $
+    runIdentity (checkScript (mockedSystemInterface []) emptyCheckSpec {
+        csScript = src
+    })
+
+-- Get the start line and column of each comment with the given code
+positionsFor code src =
+    map ((\pos -> (posLine pos, posColumn pos)) . pcStartPos) $ commentsFor code src
+
+-- Apply all fixes suggested for the given code
+fixedFor code src =
+    applyFix fix (listArray (1, length scriptLines) scriptLines)
+  where
+    scriptLines = lines src
+    fix = mconcat . mapMaybe pcFix $ commentsFor code src
+
+prop_backtickEscapesKeepPositions1 =
+    fixedFor 2086 "#!/bin/sh\necho `echo \\$1 \\$2`" ==
+        ["#!/bin/sh", "echo `echo \"\\$1\" \"\\$2\"`"]
+prop_backtickEscapesKeepPositions2 =
+    fixedFor 2086 "#!/bin/sh\necho \"`echo \\\"x\\\" $1`\"" ==
+        ["#!/bin/sh", "echo \"`echo \\\"x\\\" \"$1\"`\""]
+prop_backtickEscapesKeepPositions3 =
+    fixedFor 2086 "#!/bin/sh\necho `echo \\\n$1`" ==
+        ["#!/bin/sh", "echo `echo \\", "\"$1\"`"]
+prop_backtickEscapesKeepPositions4 =
+    fixedFor 2086 "#!/bin/sh\nx=`echo \\`echo \\\\$1\\``" ==
+        ["#!/bin/sh", "x=`echo \\`echo \"\\\\$1\"\\``"]
+prop_backtickEscapesKeepPositions5 =
+    positionsFor 1007 "#!/bin/sh\necho `echo \\$1; x= y`" == [(2, 19)]
 
 return []
 runTests = $quickCheckAll

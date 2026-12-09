@@ -4,6 +4,8 @@
 ### Changed
 
 ### Fixed
+- Warnings and fixes inside backticks with escapes like `\$var` or `\` line
+  continuations now point to the right line and column
 
 ### Added
 

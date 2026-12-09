@@ -1339,25 +1339,45 @@ readBackTicked quoted = called "backtick expansion" $ do
     startPos <- getPosition
     backtick
     subStart <- getPosition
-    subString <- readGenericLiteral "`´"
+    subString <- readRawContents
+    let unEscaped = unEscape subStart subString
     endPos <- getPosition
     backtick
     id <- endSpan start
 
     optional $ do
         c <- try . lookAhead $ suspectCharAfterQuotes
-        when ('\n' `elem` subString && not ("\n" `isPrefixOf` subString)) $
+        let contents = map fst unEscaped
+        when ('\n' `elem` contents && not ("\n" `isPrefixOf` contents)) $
             suggestForgotClosingQuote startPos endPos "backtick expansion"
 
-    -- Result positions may be off due to escapes
-    result <- subParse subStart (tryWithErrors subParser <|> return []) (unEscape subString)
+    -- The contents are parsed after unescaping, so map the positions of
+    -- the resulting tokens and notes back to the original text.
+    lastIdBefore <- getLastId
+    notesBefore <- length <$> getParseNotes
+    problemsBefore <- Ms.gets (length . parseProblems)
+    result <- subParse subStart (tryWithErrors subParser <|> return []) (map fst unEscaped)
+    when ('\\' `elem` subString) $
+        remapPositionsSince lastIdBefore notesBefore problemsBefore $
+            originalPosition subStart subString unEscaped
     return $ T_Backticked id result
   where
-    unEscape [] = []
-    unEscape ('\\':'"':rest) | quoted = '"' : unEscape rest
-    unEscape ('\\':x:rest) | x `elem` "$`\\" = x : unEscape rest
-    unEscape ('\\':'\n':rest) = unEscape rest
-    unEscape (c:rest) = c : unEscape rest
+    -- Each unescaped character, along with where it starts in the original text
+    unEscape pos str =
+        case str of
+            [] -> []
+            ('\\':'"':rest) | quoted -> ('"', pos) : unEscape (skip pos "\\\"") rest
+            ('\\':x:rest) | x `elem` "$`\\" -> (x, pos) : unEscape (skip pos ['\\', x]) rest
+            ('\\':'\n':rest) -> unEscape (skip pos "\\\n") rest
+            (c:rest) -> (c, pos) : unEscape (updatePosChar pos c) rest
+    skip = updatePosString
+    -- Like readGenericLiteral, but keeps line continuations so that
+    -- positions can be mapped back. unEscape removes them.
+    readRawContents = concat <$> many (readRawEscaped <|> many1 (noneOf "\\`´"))
+    readRawEscaped = do
+        backslash
+        x <- anyChar
+        return ['\\', x]
     subParser = do
         cmds <- readCompoundListOrEmpty
         verifyEof
@@ -1368,6 +1388,39 @@ readBackTicked quoted = called "backtick expansion" $ do
          char '´'
          parseProblemAt pos ErrorC 1077
             "For command expansion, the tick should slant left (` vs ´). Use $(..) instead."
+
+-- Map a position in an unescaped string back to the original text,
+-- given the unescaped characters and where each one started.
+originalPosition :: SourcePos -> String -> [(Char, SourcePos)] -> SourcePos -> SourcePos
+originalPosition start original unEscaped =
+    \pos -> Map.findWithDefault pos pos positions
+  where
+    chars = map fst unEscaped
+    positions = Map.fromList $
+        (foldl updatePosChar start chars, updatePosString start original)
+        : zip (scanl updatePosChar start chars) (map snd unEscaped)
+
+-- Apply a position mapping to the ids, notes and problems created since
+-- the given id and counts.
+remapPositionsSince :: Monad m => Id -> Int -> Int -> (SourcePos -> SourcePos) -> SCParser m ()
+remapPositionsSince (Id lastBefore) notesBefore problemsBefore f = do
+    state <- getState
+    let Id lastNow = lastId state
+    putState $ state {
+        positionMap = foldr (Map.adjust remapSpan . Id) (positionMap state) [lastBefore + 1 .. lastNow],
+        parseNotes = remapNewest notesBefore (parseNotes state)
+    }
+    Ms.modify $ \sys -> sys {
+        parseProblems = remapNewest problemsBefore (parseProblems sys)
+    }
+  where
+    remapSpan (start, end) = (f start, f end)
+    remapNote (ParseNote start end level code msg) =
+        ParseNote (f start) (f end) level code msg
+    -- New notes and problems are added to the front of their lists
+    remapNewest before list =
+        let (new, old) = splitAt (length list - before) list
+        in map remapNote new ++ old
 
 -- Run a parser on a new input, such as for `..` or here documents.
 subParse pos parser input = do
