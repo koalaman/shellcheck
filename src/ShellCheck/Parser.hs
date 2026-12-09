@@ -563,7 +563,7 @@ readConditionContents single =
             parseProblemAt pos ErrorC 1020 $
                 "You need a space before the " ++ (if single then "]" else "]]") ++ "."
             fail "Missing space before ]"
-        when (single && endedWith ")" x) $ do
+        when (single && endedWith ")" x && not (isLoneParen x)) $ do
             parseProblemAt pos ErrorC 1021
                 "You need a space before the \\)"
             fail "Missing space before )"
@@ -573,6 +573,9 @@ readConditionContents single =
                 case last s of T_Literal id s -> str `isSuffixOf` s
                                _ -> False
             endedWith _ _ = False
+            -- A \) on its own is a string, as in [ "$c" = \) ]
+            isLoneParen (T_NormalWord _ [T_Literal _ ")"]) = True
+            isLoneParen _ = False
             notArrayIndex (T_NormalWord id s@(_:T_Literal _ t:_)) = t /= "["
             notArrayIndex _ = True
             containsLiteral x s = s `isInfixOf` onlyLiteralString x
@@ -646,6 +649,26 @@ readConditionContents single =
         doubleWarning pos =
             parseProblemAt pos ErrorC 1029 "In [[..]] you shouldn't escape ( or )."
 
+    -- A quoted or escaped ( can be a string to compare, as in [ '(' = "$c" ]
+    readParenComparison = do
+        try . lookAhead $ do
+            readEscaped (string "(")
+            spacing1
+            readRegularOrEscaped . choice $ map (try . string) ops
+            spacing1
+        if single
+            -- In [ ], the comparison has to run up to the closing ], because test
+            -- reads [ '(' = "$c" -a x ] as a group
+            then forgetOnFailure $ do
+                comparison <- readCondNullaryOrBinary
+                lookAhead $ char ']'
+                return comparison
+            else readCondNullaryOrBinary
+      where
+        -- In [ ], -eq, -nt and the like are left out: ( is not a number or a likely
+        -- file, and the group read after a failed try would read their argument again
+        ops = if single then filter (not . ("-" `isPrefixOf`)) binaryTestOps else binaryTestOps
+
 
     -- Currently a bit of a hack since parsing rules are obscure
     regexOperatorAhead = lookAhead (do
@@ -710,7 +733,7 @@ readConditionContents single =
         return $ TC_Unary id typ "!" expr
 
     readCondExpr =
-      readCondGroup <|> readCondUnaryExp <|> readCondNullaryOrBinary
+      readParenComparison <|> readCondGroup <|> readCondUnaryExp <|> readCondNullaryOrBinary
 
     readCondOr = chainl1 readCondAnd readCondAndOp
     readCondAnd = chainl1 readCondTerm readCondOrOp
@@ -945,6 +968,17 @@ prop_readCondition16 = isOk readCondition "[ foo \\< bar ]"
 prop_readCondition17 = isOk readCondition "[[ ${file::1} = [-.\\|/\\\\] ]]"
 prop_readCondition18 = isOk readCondition "[ ]"
 prop_readCondition19 = isOk readCondition "[ '(' x \")\" ]"
+prop_readCondition19a = isOk readCondition "[ '(' = ')' ]"
+prop_readCondition19b = isOk readCondition "[ '(' = '(' ]"
+prop_readCondition19c = isOk readCondition "[[ '(' == \"${str:j:1}\" ]]"
+prop_readCondition19d = isOk readCondition "[ \\( = \\) ]"
+prop_readCondition19e = isOk readCondition "[ ! '(' = x ]"
+prop_readCondition19f = isOk readCondition "[ -n \\) ]"
+prop_readCondition19g = isWarning readCondition "[ ( a = b ) ]"
+prop_readCondition19h = isWarning readCondition "[[ \\( a == b \\) ]]"
+prop_readCondition19i = isNotOk readCondition "[ \\( a = b\\) ]"
+prop_readCondition19j = isNotOk readCondition "[ '(' = x -a y ]"
+prop_readCondition19k = isOk readCondition "[ '(' \\\n= \"$c\" ]"
 prop_readCondition20 = isOk readCondition "[[ echo_rc -eq 0 ]]"
 prop_readCondition21 = isOk readCondition "[[ $1 =~ ^(a\\ b)$ ]]"
 prop_readCondition22 = isOk readCondition "[[ $1 =~ \\.a\\.(\\.b\\.)\\.c\\. ]]"
