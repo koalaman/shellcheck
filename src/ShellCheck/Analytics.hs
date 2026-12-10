@@ -1123,6 +1123,9 @@ prop_checkSingleQuotedVariables31 = verify checkSingleQuotedVariables "runc exec
 prop_checkSingleQuotedVariables32 = verify checkSingleQuotedVariables "echo sh --rcfile 'echo $HOME'"
 prop_checkSingleQuotedVariables33 = verifyNot checkSingleQuotedVariables "chroot /mnt /bin/ksh93 -c 'echo $HOME'"
 prop_checkSingleQuotedVariables34 = verifyNot checkSingleQuotedVariables "yq '.a as $x | $x'"
+prop_checkSingleQuotedVariables35 = verifyNot checkSingleQuotedVariables "builtin export PS4='+ $LINENO: '"
+prop_checkSingleQuotedVariables36 = verifyNot checkSingleQuotedVariables "export 'PS1=$PWD \\$ '"
+prop_checkSingleQuotedVariables37 = verify checkSingleQuotedVariables "echo PS1='$PWD \\$ '"
 
 
 checkSingleQuotedVariables params t@(T_SingleQuoted id s) =
@@ -1191,6 +1194,9 @@ checkSingleQuotedVariables params t@(T_SingleQuoted id s) =
     isOkAssignment t =
         case t of
             T_Assignment _ _ name _ _ -> name `elem` commonlyQuoted
+            -- export PS1='..' parsed as a plain word, as after `builtin`
+            T_NormalWord {} | commandName `elem` declaringCommands ->
+                maybe False (`elem` commonlyQuoted) $ getAssignedNameFromWord t
             TC_Unary _ _ "-v" _ -> True
             _ -> False
 
@@ -2572,6 +2578,15 @@ prop_checkUnused69 = verifyNotTree checkUnusedAssignments "var=1;if test -n \"$v
 prop_checkUnused70 = verifyNotTree checkUnusedAssignments "if [ -z \"$x\" ]; then echo 'x is not set'; fi"
 prop_checkUnused71 = verifyTree checkUnusedAssignments "x=\"${x:-1}\""
 prop_checkUnused72 = verifyTree checkUnusedAssignments ": \"${x:=1}\""
+prop_checkUnused73 = verifyNotTree checkUnusedAssignments "builtin export foo=bar"
+prop_checkUnused74 = verifyNotTree checkUnusedAssignments "builtin declare -x foo=bar"
+prop_checkUnused75 = verifyNotTree checkUnusedAssignments "foo=1; builtin export foo"
+prop_checkUnused76 = verifyNotTree checkUnusedAssignments "export \"foo=$1\""
+prop_checkUnused77 = verifyTree checkUnusedAssignments "builtin declare foo=bar"
+prop_checkUnused78 = verifyTree checkUnusedAssignments "declare 'foo=bar'"
+prop_checkUnused79 = verifyNotTree checkUnusedAssignments "y=1; builtin let x=y+1; echo \"$x\""
+prop_checkUnused80 = verifyNotTree checkUnusedAssignments "foo=1; builtin export PS1='$foo> '"
+prop_checkUnused81 = verifyNotTree checkUnusedAssignments "foo=1; export 'PS1=$foo> '"
 
 checkUnusedAssignments params t = execWriter (mapM_ warnFor unused)
   where
@@ -2739,6 +2754,13 @@ prop_checkUnassignedReferences57 = verifyNotTree checkUnassignedReferences "f() 
 prop_checkUnassignedReferences58 = verifyTree checkUnassignedReferences "echo $stderr"
 prop_checkUnassignedReferences59 = verifyNotTree checkUnassignedReferences "compgen -V files -G '*'; echo \"${files[@]}\""
 prop_checkUnassignedReferences60 = verifyNotTree checkUnassignedReferences "compgen -A function -V funcs; echo \"${funcs[@]}\""
+prop_checkUnassignedReferences61 = verifyNotTree checkUnassignedReferences "builtin let x=1+2; echo \"$x\""
+prop_checkUnassignedReferences62 = verifyNotTree checkUnassignedReferences "f() { builtin local -x foo=$1; echo \"$foo\"; }"
+prop_checkUnassignedReferences63 = verifyNotTree checkUnassignedReferences "declare 'x=y'; echo \"$x\""
+prop_checkUnassignedReferences64 = verifyNotTree checkUnassignedReferences "f() { local \"x=$1\"; echo \"$x\"; }"
+prop_checkUnassignedReferences65 = verifyNotTree checkUnassignedReferences "declare -A 'm=([a]=1)'; echo \"${m[a]}\""
+prop_checkUnassignedReferences66 = verifyNotTree checkUnassignedReferences "declare 'arr[0]=1'; echo \"${arr[0]}\""
+prop_checkUnassignedReferences67 = verifyTree checkUnassignedReferences "n=foo; declare \"$n=1\"; echo \"$foo\""
 
 checkUnassignedReferences = checkUnassignedReferences' False
 checkUnassignedReferences' includeGlobals params t = warnings

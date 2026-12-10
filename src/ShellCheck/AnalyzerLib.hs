@@ -616,8 +616,11 @@ getBatsRunVariables args =
         map (fromMaybe "" . getLiteralString) args
 
 -- Consider 'export/declare -x' a reference, since it makes the var available
-getReferencedVariableCommand base@(T_SimpleCommand _ _ (T_NormalWord _ (T_Literal _ x:_):rest)) =
+getReferencedVariableCommand base@(T_SimpleCommand id cmdPrefix (T_NormalWord _ (T_Literal _ x:_):rest)) =
+    wordPromptReferences ++
     case x of
+        "builtin" ->
+            getReferencedVariableCommand $ T_SimpleCommand id cmdPrefix rest
         "declare" -> forDeclare
         "typeset" -> forDeclare
 
@@ -634,6 +637,15 @@ getReferencedVariableCommand base@(T_SimpleCommand _ _ (T_NormalWord _ (T_Litera
         "alias" -> [(base, token, name) | token <- rest, name <- getVariablesFromLiteralToken token]
         _ -> []
   where
+    -- Like PS1='$x' parsed as an assignment, builtin export PS1='$x' references x
+    wordPromptReferences =
+        if x `elem` ["declare", "export", "local", "readonly", "typeset"]
+        then do
+            word <- rest
+            name <- maybeToList $ getAssignedNameFromWord word
+            getPromptReferences name word word
+        else []
+
     forDeclare =
             if
                 any (`elem` flags) ["x", "p"] &&
@@ -642,6 +654,7 @@ getReferencedVariableCommand base@(T_SimpleCommand _ _ (T_NormalWord _ (T_Litera
             else []
 
     getReference t@(T_Assignment _ _ name _ value) = [(t, t, name)]
+    getReference t | Just name <- getAssignedNameFromWord t = [(t, t, name)]
     getReference t@(T_NormalWord _ [T_Literal _ name]) | not ("-" `isPrefixOf` name) = [(t, t, name)]
     getReference _ = []
     flags = map snd $ getAllFlags base
@@ -735,6 +748,8 @@ getModifiedVariableCommand base@(T_SimpleCommand id cmdPrefix (T_NormalWord _ (T
 
     getModifierParam def t@(T_Assignment _ _ name _ value) =
         [(base, t, name, dataTypeFrom def value)]
+    getModifierParam def t | Just name <- getAssignedNameFromWord t =
+        [(base, t, name, def $ SourceFrom [t])]
     getModifierParam def t@T_NormalWord {} = maybeToList $ do
         name <- getLiteralString t
         guard $ isVariableName name
@@ -806,6 +821,35 @@ getModifiedVariableCommand base@(T_SimpleCommand id cmdPrefix (T_NormalWord _ (T
 
 getModifiedVariableCommand _ = []
 
+-- Given an argument like 'foo=bar' that a command like declare or export
+-- assigns, but that was parsed as a plain word, get foo.
+-- This happens with quotes (declare 'foo=bar') and after builtin, where
+-- bash expands builtin export foo=$bar like any other word.
+prop_getAssignedNameFromWord1 = getAssignedNameFromWord (T_NormalWord (Id 0) [T_Literal (Id 1) "foo=bar"]) == Just "foo"
+prop_getAssignedNameFromWord2 = getAssignedNameFromWord (T_NormalWord (Id 0) [T_SingleQuoted (Id 1) "foo+=bar"]) == Just "foo"
+prop_getAssignedNameFromWord3 = getAssignedNameFromWord (T_NormalWord (Id 0) [T_Literal (Id 1) "foo", T_Glob (Id 2) "[0]", T_Literal (Id 3) "=bar"]) == Just "foo"
+prop_getAssignedNameFromWord4 = getAssignedNameFromWord (T_NormalWord (Id 0) [T_Literal (Id 1) "foo"]) == Nothing
+prop_getAssignedNameFromWord5 = getAssignedNameFromWord (T_NormalWord (Id 0) [T_DollarBraced (Id 1) True (T_Literal (Id 2) "x"), T_Literal (Id 3) "=bar"]) == Nothing
+prop_getAssignedNameFromWord6 = getAssignedNameFromWord (T_NormalWord (Id 0) [T_Literal (Id 1) "foo", T_DollarBraced (Id 2) True (T_Literal (Id 3) "x"), T_Literal (Id 4) "=bar"]) == Nothing
+prop_getAssignedNameFromWord7 = getAssignedNameFromWord (T_NormalWord (Id 0) [T_Literal (Id 1) "1x=bar"]) == Nothing
+prop_getAssignedNameFromWord8 = getAssignedNameFromWord (T_NormalWord (Id 0) [T_Literal (Id 1) "-x=bar"]) == Nothing
+getAssignedNameFromWord :: Token -> Maybe String
+getAssignedNameFromWord t@T_NormalWord {} = do
+    str <- getLiteralStringExt toStr t
+    let (name, rest) = span isVariableChar str
+    guard $ isVariableName name
+    let afterIndex = case rest of
+            '[':index -> drop 1 $ dropWhile (/= ']') index
+            _ -> rest
+    guard $ "=" `isPrefixOf` afterIndex || "+=" `isPrefixOf` afterIndex
+    return name
+  where
+    -- foo[0]=bar gets parsed with [0] as a glob
+    toStr (T_Glob _ s) = return s
+    -- Keep foo$x=bar from looking like foo=bar
+    toStr _ = return "\0"
+getAssignedNameFromWord _ = Nothing
+
 -- Given a NormalWord like foo or foo[$bar], get foo.
 -- Primarily used to get references for [[ -v foo[bar] ]]
 getVariableForTestDashV :: Token -> Maybe String
@@ -832,7 +876,7 @@ getReferencedVariables parents t =
             then []
             else [(t, t, name)]
         T_Assignment id mode str _ word ->
-            [(t, t, str) | mode == Append] ++ specialReferences str t word
+            [(t, t, str) | mode == Append] ++ getPromptReferences str t word
 
         TC_Unary id _ "-v" token -> getIfReference t token
         TC_Unary id _ "-R" token -> getIfReference t token
@@ -845,17 +889,6 @@ getReferencedVariables parents t =
             [(t, t, takeWhile (/= '}') var) | isClosingFileOp op]
         x -> getReferencedVariableCommand x
   where
-    -- Try to reduce false positives for unused vars only referenced from evaluated vars
-    specialReferences name base word =
-        if name `elem` [
-            "PS1", "PS2", "PS3", "PS4",
-            "PROMPT_COMMAND"
-          ]
-        then
-            map (\x -> (base, base, x)) $
-                getVariablesFromLiteralToken word
-        else []
-
     literalizer t = case t of
         T_Glob _ s -> return s    -- Also when parsed as globs
         _          -> []
@@ -867,6 +900,17 @@ getReferencedVariables parents t =
     isArithmeticAssignment t = case getPath parents t of
         this NE.:| TA_Assignment _ "=" lhs _ :_ -> lhs == t
         _                                  -> False
+
+-- Try to reduce false positives for unused vars only referenced from evaluated vars
+getPromptReferences name base word =
+    if name `elem` [
+        "PS1", "PS2", "PS3", "PS4",
+        "PROMPT_COMMAND"
+      ]
+    then
+        map (\x -> (base, base, x)) $
+            getVariablesFromLiteralToken word
+    else []
 
 isDereferencingBinaryOp = (`elem` ["-eq", "-ne", "-lt", "-le", "-gt", "-ge"])
 
