@@ -564,5 +564,6 @@ Happy ShellChecking!
 
 ## Other Resources
 
+* See the manual for [command-line options](shellcheck.1.md#options) and [`.shellcheckrc`](shellcheck.1.md#rc-files) configuration.
 * The wiki has [long form descriptions](https://github.com/koalaman/shellcheck/wiki/Checks) for each warning, e.g. [SC2221](https://github.com/koalaman/shellcheck/wiki/SC2221).
 * ShellCheck does not attempt to enforce any kind of formatting or indenting style, so also check out [shfmt](https://github.com/mvdan/sh)!
