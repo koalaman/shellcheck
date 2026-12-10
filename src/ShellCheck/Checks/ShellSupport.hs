@@ -57,6 +57,7 @@ checker params = getChecker params checks
 checks = [
     checkForDecimals
     ,checkBashisms
+    ,checkKshCaseModification
     ,checkEchoSed
     ,checkBraceExpansionVars
     ,checkMultiDimensionalArrays
@@ -493,7 +494,7 @@ checkBashisms = ForShell [Sh, Dash, BusyboxSh] $ \t -> do
         (re $ "^[" ++ varChars ++ "]+\\[.*\\]$", 3054, "array references are"),
         (re $ "^![" ++ varChars ++ "]+\\[[*@]]$", 3055, "array key expansion is"),
         (re $ "^![" ++ varChars ++ "]+[*@]$", 3056, "name matching prefixes are"),
-        (re $ "^[" ++ varChars ++ "*@]+(\\[.*\\])?[,^]", 3059, "case modification is")
+        (caseModificationRegex, 3059, "case modification is")
         ]
     simpleExpansions = let re = mkRegex in [
         (re $ "^[" ++ varChars ++ "*@]+:[^-=?+]", 3057, "string indexing is"),
@@ -571,6 +572,20 @@ bashismUnaryTestFlags = buildTestFlagMap [
     ([], (0,[],const ""))
   ]
 
+
+caseModificationRegex =
+    mkRegex "^[_0-9a-zA-Z*@]+(\\[.*\\])?[,^]"
+
+prop_checkKshCaseModification1 = verify checkKshCaseModification "echo \"${PWD^}\""
+prop_checkKshCaseModification2 = verify checkKshCaseModification "echo \"${PWD,,}\""
+prop_checkKshCaseModification3 = verify checkKshCaseModification "echo \"${items[0]^^}\""
+prop_checkKshCaseModification4 = verifyNot checkKshCaseModification "echo \"${PWD:-foo^bar}\" \"${items[0]}\""
+checkKshCaseModification = ForShell [Ksh] f
+  where
+    f (T_DollarBraced id _ token)
+        | concat (oversimplify token) `matches` caseModificationRegex =
+            err id 3059 "In ksh, case modification is not supported."
+    f _ = return ()
 
 prop_checkEchoSed1 = verify checkEchoSed "FOO=$(echo \"$cow\" | sed 's/foo/bar/g')"
 prop_checkEchoSed1b = verify checkEchoSed "FOO=$(sed 's/foo/bar/g' <<< \"$cow\")"
