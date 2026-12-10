@@ -45,7 +45,7 @@ format options = do
     shouldColor <- shouldOutputColor (foColorOption options)
     let color = if shouldColor then colorize else nocolor
     return Formatter {
-        header = return (),
+        header = hSetNewlineMode stdout noNewlineTranslation,
         footer = checkFooter foundIssues reportedIssues color,
         onFailure = reportFailure color,
         onResult  = reportResult foundIssues reportedIssues color
