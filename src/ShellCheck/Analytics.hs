@@ -1123,17 +1123,34 @@ prop_checkSingleQuotedVariables31 = verify checkSingleQuotedVariables "runc exec
 prop_checkSingleQuotedVariables32 = verify checkSingleQuotedVariables "echo sh --rcfile 'echo $HOME'"
 prop_checkSingleQuotedVariables33 = verifyNot checkSingleQuotedVariables "chroot /mnt /bin/ksh93 -c 'echo $HOME'"
 prop_checkSingleQuotedVariables34 = verifyNot checkSingleQuotedVariables "yq '.a as $x | $x'"
+prop_checkSingleQuotedVariables35 = verify checkSingleQuotedVariables "echo $'$PWD'"
+prop_checkSingleQuotedVariables36 = verify checkSingleQuotedVariables "echo $'path:\\n$PWD'"
+prop_checkSingleQuotedVariables37 = verifyNot checkSingleQuotedVariables "echo $'\\$PWD'"
+prop_checkSingleQuotedVariables38 = verify checkSingleQuotedVariables "echo $'\\\\$PWD'"
+prop_checkSingleQuotedVariables39 = verifyNot checkSingleQuotedVariables "echo $'\\x24PWD'"
+prop_checkSingleQuotedVariables40 = verifyNot checkSingleQuotedVariables "bash -c $'echo $PWD\\n'"
 
 
-checkSingleQuotedVariables params t@(T_SingleQuoted id s) =
-    when (s `matches` re) $
+checkSingleQuotedVariables params t
+    | Just (s, message) <- quotedContents t
+    , s `matches` re =
         if "sed" == commandName
-        then unless (s `matches` sedContra) showMessage
-        else unless isProbablyOk showMessage
+        then unless (s `matches` sedContra) (showMessage message)
+        else unless isProbablyOk (showMessage message)
   where
     parents = parentMap params
-    showMessage = info id 2016
-        "Expressions don't expand in single quotes, use double quotes for that."
+    showMessage = info (getId t) 2016
+    quotedContents (T_SingleQuoted _ s) = Just
+        (s, "Expressions don't expand in single quotes, use double quotes for that.")
+    quotedContents (T_DollarSingleQuoted _ s) = Just
+        (maskEscapes s, "Expressions don't expand in ANSI-C quotes. Use double quotes for the expressions that should expand.")
+    quotedContents _ = Nothing
+
+    -- Scan the source so an escaped or encoded dollar does not look like expansion.
+    maskEscapes ('\\':_:rest) = ' ' : maskEscapes rest
+    maskEscapes (c:rest) = c : maskEscapes rest
+    maskEscapes [] = []
+
     commandName = fromMaybe "" $ do
         cmd <- getClosestCommand parents t
         name <- getCommandBasename cmd
