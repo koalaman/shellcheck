@@ -4,6 +4,7 @@
 ### Changed
 
 ### Fixed
+- Diff output uses LF line endings on Windows and preserves CRLF in hunk text
 
 ### Added
 
