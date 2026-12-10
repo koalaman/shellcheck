@@ -576,16 +576,18 @@ prop_checkEchoSed1 = verify checkEchoSed "FOO=$(echo \"$cow\" | sed 's/foo/bar/g
 prop_checkEchoSed1b = verify checkEchoSed "FOO=$(sed 's/foo/bar/g' <<< \"$cow\")"
 prop_checkEchoSed2 = verify checkEchoSed "rm $(echo $cow | sed -e 's,foo,bar,')"
 prop_checkEchoSed2b = verify checkEchoSed "rm $(sed -e 's,foo,bar,' <<< $cow)"
+prop_checkEchoSed3 = verifyNot checkEchoSed "<<< foo sed -e s/x/y/"
+prop_checkEchoSed4 = verifyNot checkEchoSed "sed 's/foo/bar/g' <<< '$cow'"
+prop_checkEchoSed5 = verifyNot checkEchoSed "sed 's/foo/bar/g' <<< *"
 checkEchoSed = ForShell [Bash, Ksh] f
   where
     f (T_Redirecting id lefts r) =
-        when (any redirectHereString lefts) $
+        when (any redirectNonliteralHereString lefts) $
             checkSed id rcmd
       where
-        redirectHereString :: Token -> Bool
-        redirectHereString t = case t of
-            (T_FdRedirect _ _ T_HereString{}) -> True
-            _                                 -> False
+        redirectNonliteralHereString (T_FdRedirect _ _ (T_HereString _ word)) =
+            isNothing $ getGlobOrLiteralString word
+        redirectNonliteralHereString _ = False
         rcmd = oversimplify r
 
     f (T_Pipeline id _ [a, b]) =
