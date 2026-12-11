@@ -1147,6 +1147,7 @@ checkSingleQuotedVariables params t
     quotedContents _ = Nothing
 
     -- Scan the source so an escaped or encoded dollar does not look like expansion.
+    maskEscapes ('\\':'\\':rest) = '\\' : maskEscapes rest
     maskEscapes ('\\':_:rest) = ' ' : maskEscapes rest
     maskEscapes (c:rest) = c : maskEscapes rest
     maskEscapes [] = []
