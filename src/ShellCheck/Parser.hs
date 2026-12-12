@@ -1682,10 +1682,13 @@ readDollarExp = arithmetic <|> readDollarExpansion <|> readDollarBracket <|> rea
         parseNoteAt pos ErrorC 1102 "Shells disambiguate $(( differently or not at all. For $(command substitution), add space after $( . For $((arithmetics)), fix parsing errors.")
 
 prop_readDollarSingleQuote = isOk readDollarSingleQuote "$'foo\\\'lol'"
+prop_readDollarSingleQuote2 =
+    fmap getLiteralString (debugParse readDollarSingleQuote "$'a\\\nb'") == Right (Just "a\\\nb")
 readDollarSingleQuote = called "$'..' expression" $ do
     start <- startSpan
     try $ string "$'"
-    str <- readGenericLiteral "'"
+    -- Backslash-newline is literal inside $'...'.
+    str <- concat <$> many (sequence [backslash, anyChar] <|> many1 (noneOf "\\'"))
     char '\''
     id <- endSpan start
     return $ T_DollarSingleQuoted id str

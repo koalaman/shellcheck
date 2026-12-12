@@ -396,6 +396,14 @@ prop_getLiteralString20 = getLiteralString (T_DollarSingleQuoted (Id 0) "\\u1D56
 prop_getLiteralString21 = getLiteralString (T_DollarSingleQuoted (Id 0) "\\U9z") == Just "\tz"
 prop_getLiteralString22 = getLiteralString (T_DollarSingleQuoted (Id 0) "\\u1d00.") == Just "ᴀ."
 prop_getLiteralString23 = getLiteralString (T_DollarSingleQuoted (Id 0) "\\U1D56C") == Just "𝕬"
+prop_getLiteralString24 = getLiteralString (T_DollarSingleQuoted (Id 0) "\\cI\\ci\\c?\\c%z") == Just "\t\t\DEL\ENQz"
+prop_getLiteralString25 = getLiteralString (T_DollarSingleQuoted (Id 0) "\\c\\\\n\\c\\n") == Just "\FSn\FSn"
+prop_getLiteralString26 = getLiteralString (T_DollarSingleQuoted (Id 0) "a\\c@b") == Just "a"
+prop_getLiteralString27 = getLiteralString (T_DollarSingleQuoted (Id 0) "\\c") == Just "\\c"
+prop_getLiteralString28 = getLiteralString (T_DollarSingleQuoted (Id 0) "\\cé") == Just "\\cé"
+prop_getLiteralString29 = all check ["\\x1", "\\01", "\\u001", "\\U0000001"]
+  where
+    check prefix = getLiteralString (T_DollarSingleQuoted (Id 0) (prefix ++ "\\\\c%")) == Just "\1\\c%"
 
 -- Maybe get the literal value of a token, using a custom function
 -- to map unrecognized Tokens into strings.
@@ -414,6 +422,12 @@ getLiteralStringExt more = g
     g x = more x
 
     -- Bash style $'..' decoding
+    decodeEscapes ('\\':'c':'\\':'\\':cs) = '\FS' : decodeEscapes cs
+    decodeEscapes ('\\':'c':'?':cs) = '\DEL' : decodeEscapes cs
+    decodeEscapes ('\\':'c':x:cs) | isAscii x && isPrint x =
+        case ord x `mod` 32 of
+            0 -> []  -- NUL ends the current dollar-single-quoted string.
+            n -> chr n : decodeEscapes cs
     decodeEscapes ('\\':c:cs) =
         case c of
             'a' -> '\a' : rest
@@ -431,19 +445,19 @@ getLiteralStringExt more = g
             '?' -> '?' : rest
             'x' ->
                 case readHex (take 2 cs) of
-                    [(n, s)] -> chr n : s ++ decodeEscapes (drop 2 cs)
+                    [(n, s)] -> chr n : decodeEscapes (s ++ drop 2 cs)
                     _ -> '\\' : 'x' : rest
             'u' ->
                 case readHex (take 4 cs) of
-                    [(n, s)] -> chr n : s ++ decodeEscapes (drop 4 cs)
+                    [(n, s)] -> chr n : decodeEscapes (s ++ drop 4 cs)
                     _ -> '\\' : 'x' : rest
             'U' ->
                 case readHex (take 8 cs) of
-                    [(n, s)] -> chr n : s ++ decodeEscapes (drop 8 cs)
+                    [(n, s)] -> chr n : decodeEscapes (s ++ drop 8 cs)
                     _ -> '\\' : 'x' : rest
             _ ->
                 case readOct (c:take 2 cs) of
-                    [(n, s)] -> chr (n `mod` 256) : s ++ decodeEscapes (drop 2 cs)
+                    [(n, s)] -> chr (n `mod` 256) : decodeEscapes (s ++ drop 2 cs)
                     _ -> '\\' : c : rest
       where
         rest = decodeEscapes cs
