@@ -4,6 +4,7 @@
 ### Changed
 
 ### Fixed
+- Decode control escapes such as `\cI` in dollar-single-quoted strings
 
 ### Added
 

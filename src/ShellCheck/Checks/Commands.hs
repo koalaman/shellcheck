@@ -852,6 +852,9 @@ prop_checkPrintfVar20 = verifyNot checkPrintfVar "printf '%d %(%s)T' 42"
 prop_checkPrintfVar21 = verify checkPrintfVar "printf '%d %(%s)T'"
 prop_checkPrintfVar22 = verify checkPrintfVar "printf '%s\n%s' foo"
 prop_checkPrintfVar23 = verifyNot checkPrintfVar "printf -vTODAY '%(%Y)T'"
+prop_checkPrintfVar24 = verifyNot checkPrintfVar "printf $'\\c\\\n%s' ARG"
+prop_checkPrintfVar25 = verifyNot checkPrintfVar "printf $'\\c\\\n@%s' ARG"
+prop_checkPrintfVar26 = verifyNot checkPrintfVar "printf $'\\\\c\\\n%s' ARG"
 
 checkPrintfVar = CommandCheck (Exactly "printf") (f . arguments) where
     f (doubledash:rest) | getLiteralString doubledash == Just "--" = f rest
