@@ -2572,6 +2572,12 @@ prop_checkUnused69 = verifyNotTree checkUnusedAssignments "var=1;if test -n \"$v
 prop_checkUnused70 = verifyNotTree checkUnusedAssignments "if [ -z \"$x\" ]; then echo 'x is not set'; fi"
 prop_checkUnused71 = verifyTree checkUnusedAssignments "x=\"${x:-1}\""
 prop_checkUnused72 = verifyTree checkUnusedAssignments ": \"${x:=1}\""
+prop_checkUnused73 = verifyNotTree checkUnusedAssignments "f() { count=2; local -i end=count+1; echo $end; }; f"
+prop_checkUnused74 = verifyTree checkUnusedAssignments "f() { count=2; local end=count+1; echo $end; }; f"
+prop_checkUnused75 = verifyNotTree checkUnusedAssignments "count=2; declare -ir end='count + 1'; echo $end"
+prop_checkUnused76 = verifyTree checkUnusedAssignments "count=2; declare -i +i end=count+1; echo $end"
+prop_checkUnused77 = verifyNotTree checkUnusedAssignments "a=2; b=3; typeset >/dev/null -i -- end=a*b; echo $end"
+prop_checkUnused78 = verifyNotTree checkUnusedAssignments "f() { declare -i a=1 b=2; declare -ig end=a-b; }; f; echo $end"
 
 checkUnusedAssignments params t = execWriter (mapM_ warnFor unused)
   where
