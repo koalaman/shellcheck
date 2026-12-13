@@ -704,20 +704,41 @@ checkInjectableFindSh = CommandCheck (Basename "find") (check . arguments)
 prop_checkFindActionPrecedence1 = verify checkFindActionPrecedence "find . -name '*.wav' -o -name '*.au' -exec rm {} +"
 prop_checkFindActionPrecedence2 = verifyNot checkFindActionPrecedence "find . -name '*.wav' -o \\( -name '*.au' -exec rm {} + \\)"
 prop_checkFindActionPrecedence3 = verifyNot checkFindActionPrecedence "find . -name '*.wav' -o -name '*.au'"
+prop_checkFindActionPrecedenceMessage =
+    hasMessage "find . -name a -o -name b -print"
+        "This action ignores everything before the -o. Use \\( \\) to group."
+    && hasMessage "find . -name a -or -name b -print"
+        "This action ignores everything before the -or. Use \\( \\) to group."
+  where
+    hasMessage script expected = comments script == Just [(2146, WarningC, expected)]
+    comments script = do
+        let parsed = pScript script
+        _ <- prRoot parsed
+        let spec = defaultSpec parsed
+        let params = makeParameters spec
+        let checker = getChecker [checkFindActionPrecedence]
+        let notes = filterByAnnotation spec params $ runChecker params checker
+        return [(cCode comment, cSeverity comment, cMessage comment) | comment <- map tcComment notes]
+prop_checkFindActionPrecedenceGrouped =
+    verifyNot checkFindActionPrecedence "find . \\( -name a -o -name b \\) -print"
+    && verifyNot checkFindActionPrecedence "find . \\( -name a -or -name b \\) -print"
 checkFindActionPrecedence = CommandCheck (Basename "find") (f . arguments)
   where
-    pattern = [isMatch, const True, isParam ["-o", "-or"], isMatch, const True, isAction]
-    f list | length list < length pattern = return ()
-    f list@(_:rest) =
-        if and (zipWith ($) pattern list)
-        then warnFor (list !! (length pattern - 1))
-        else f rest
+    f (left:_:operator:right:_:action:_)
+        | isMatch left
+        , Just op <- getLiteralString operator
+        , op `elem` ["-o", "-or"]
+        , isMatch right
+        , isAction action = warnFor op action
+    f (_:rest) = f rest
+    f [] = return ()
     isMatch = isParam [ "-name", "-regex", "-iname", "-iregex", "-wholename", "-iwholename" ]
     isAction = isParam [ "-exec", "-execdir", "-delete", "-print", "-print0", "-fls", "-fprint", "-fprint0", "-fprintf", "-ls", "-ok", "-okdir", "-printf" ]
     isParam strs t = fromMaybe False $ do
         param <- getLiteralString t
         return $ param `elem` strs
-    warnFor t = warn (getId t) 2146 "This action ignores everything before the -o. Use \\( \\) to group."
+    warnFor op action = warn (getId action) 2146 $
+        "This action ignores everything before the " ++ op ++ ". Use \\( \\) to group."
 
 
 prop_checkMkdirDashPM0 = verify checkMkdirDashPM "mkdir -p -m 0755 a/b"
