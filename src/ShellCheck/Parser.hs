@@ -2205,7 +2205,8 @@ readSimpleCommand = called "simple command" $ do
             suffix <- option [] $ getParser readCmdSuffix
                     -- If `export` or other modifier commands are called with `builtin` we have to look at the first argument
                     (fromMaybe cmd firstArgument) [
-                        (["declare", "export", "local", "readonly", "typeset"], readModifierSuffix),
+                        (["declare", "local", "typeset"], readIntegerModifierSuffix),
+                        (["export", "readonly"], readModifierSuffix),
                         (["time"], readTimeSuffix),
                         (["let"], readLetSuffix),
                         (["eval"], readEvalSuffix)
@@ -2979,6 +2980,55 @@ readCompoundListOrEmpty = do
 readCmdPrefix = many1 (readIoRedirect <|> readAssignmentWord)
 readCmdSuffix = many1 (readIoRedirect <|> readCmdWord)
 readModifierSuffix = many1 (readIoRedirect <|> readWellFormedAssignment <|> readCmdWord)
+
+-- An explicit -i makes scalar declaration initializers arithmetic
+-- expressions. Reuse the arithmetic parser for simple literal values, so
+-- that variables referenced without a dollar sign still count as reads.
+readIntegerModifierSuffix :: Monad m => SCParser m [Token]
+readIntegerModifierSuffix = do
+    args <- readModifierSuffix
+    if integerMode False args then mapM reparseInitializer args else return args
+  where
+    integerMode mode (T_FdRedirect {}:rest) = integerMode mode rest
+    integerMode mode (token:rest) =
+        case getLiteralString token of
+            Just (sign:flags)
+                | sign `elem` "-+" && not (null flags) && all isAlpha flags ->
+                    if any (`elem` "aAfFnp") flags
+                    then False
+                    else integerMode (if 'i' `elem` flags then sign == '-' else mode) rest
+            _ -> mode
+    integerMode mode [] = mode
+
+    reparseInitializer original@(T_Assignment id mode name [] (T_NormalWord wordId parts)) =
+        case literalParts wordId parts of
+            Just (partId, str, quoteWidth) -> do
+                (start, end) <- getSpanForId partId
+                if sourceLine start == sourceLine end &&
+                        sourceColumn end - sourceColumn start == length str + 2 * quoteWidth
+                then do
+                    let pos = incSourceColumn start quoteWidth
+                    parsed <- optionMaybe $ inSeparateContext $
+                        subParse pos (readArithmeticContents <* eof) str
+                    return $ case parsed of
+                        Just expr -> T_Assignment id mode name [] (T_NormalWord wordId [expr])
+                        Nothing -> original
+                else return original
+            Nothing -> return original
+    reparseInitializer original = return original
+
+    literalParts _ [T_SingleQuoted id str] = Just (id, str, 1)
+    literalParts _ [T_DoubleQuoted id parts] = do
+        str <- concat <$> mapM literalText parts
+        return (id, str, 1)
+    literalParts id parts = do
+        str <- concat <$> mapM literalText parts
+        return (id, str, 0)
+
+    literalText (T_Literal _ str) = Just str
+    literalText (T_Glob _ str) = Just str
+    literalText _ = Nothing
+
 readTimeSuffix = do
     flags <- many readFlag
     pipeline <- readPipeline
