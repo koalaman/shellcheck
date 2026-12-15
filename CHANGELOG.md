@@ -4,6 +4,8 @@
 ### Changed
 
 ### Fixed
+- Directives inside array assignments now apply to the next element
+  instead of being read as elements (SC2190)
 
 ### Added
 
