@@ -3050,6 +3050,16 @@ prop_readAssignmentWord12 = isOk readAssignmentWord "a[b <<= 3 + c]='thing'"
 prop_readAssignmentWord13 = isOk readAssignmentWord "var=( (1 2) (3 4) )"
 prop_readAssignmentWord14 = isOk readAssignmentWord "var=( 1 [2]=(3 4) )"
 prop_readAssignmentWord15 = isOk readAssignmentWord "var=(1 [2]=(3 4))"
+prop_readAssignmentWord16 = isWarning readAssignmentWord "a=(\n  [k]='foo\\'\n)"
+prop_readAssignmentWord17 = isOk readAssignmentWord "a=(\n  # shellcheck disable=SC1003\n  [k]='foo\\'\n)"
+prop_readAssignmentWord18 = isOk readAssignmentWord "a=(\n  b # shellcheck disable=SC1003\n  c\n  # shellcheck disable=SC1003\n)"
+prop_readAssignmentWord19 =
+    case debugParse readAssignmentWord "a=(\n  # shellcheck disable=SC1003\n  [k]=v\n  w\n)" of
+        Right (T_Assignment _ _ _ _ (T_Array _ [T_Annotation _ _ T_IndexedElement {}, T_NormalWord {}])) -> True
+        _ -> False
+prop_readAssignmentWord20 = isWarning readScript "#!/bin/bash\ntrue\ndeclare -A a=(\n  ['foo\\']=bar\n)"
+prop_readAssignmentWord21 = isOk readScript "#!/bin/bash\ntrue\ndeclare -A a=(\n  # shellcheck disable=SC1003\n  ['foo\\']=bar\n)"
+prop_readAssignmentWord22 = isOk readScript "#!/bin/bash\ntrue\n# shellcheck disable=SC1003\ndeclare -A a=(\n  ['foo\\']=bar\n)"
 readAssignmentWord = readAssignmentWordExt True
 readWellFormedAssignment = readAssignmentWordExt False
 readAssignmentWordExt lenient = called "variable assignment" $ do
@@ -3135,12 +3145,23 @@ readArray = called "array assignment" $ do
         lookAhead $ char '('
         parseProblemAt opening ErrorC 1116 "Missing $ on a $((..)) expression? (or use ( ( for arrays)."
     allspacing
-    words <- readElement `reluctantlyTill` char ')'
+    words <- readElement `reluctantlyTill` (readAnnotations >> char ')')
+    -- A directive with no element after it applies to nothing
+    readAnnotations
     char ')' <|> fail "Expected ) to close array assignment"
     id <- endSpan start
     return $ T_Array id words
   where
-    readElement = (readIndexed <|> readRegular) `thenSkip` allspacing
+    -- A directive inside the array applies to the following element
+    readElement = do
+        start <- startSpan
+        annotations <- readAnnotations
+        aid <- endSpan start
+        element <- withAnnotations annotations $
+            (readIndexed <|> readRegular) `thenSkip` allspacing
+        return $ if null annotations
+                    then element
+                    else T_Annotation aid annotations element
     readIndexed = do
         start <- startSpan
         index <- try $ do
@@ -3647,7 +3668,12 @@ notesForContext list = zipWith ($) [first, second] [(pos, str) | ContextName pos
 -- depending on declare -A statements.
 reparseIndices root = process root
   where
-    process = analyze blank blank f
+    process = analyze enter leave f
+    -- Respect directives on the enclosing commands and array elements
+    enter (T_Annotation _ anns _) = pushContext (ContextAnnotation anns)
+    enter _ = return ()
+    leave T_Annotation {} = void popContext
+    leave _ = return ()
     associative = getAssociativeArrays root
     isAssociative s = s `elem` associative
     f (T_Assignment id mode name indices value) = do
@@ -3668,6 +3694,9 @@ reparseIndices root = process root
             T_IndexedElement id indices value -> do
                 new <- mapM (fixAssignmentIndex name) indices
                 return $ T_IndexedElement id new value
+            T_Annotation id anns t -> do
+                new <- withAnnotations anns $ fixIndexElement name t
+                return $ T_Annotation id anns new
             _ -> return word
 
     fixAssignmentIndex name word =

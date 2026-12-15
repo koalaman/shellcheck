@@ -1645,6 +1645,7 @@ checkCommarrays _ (T_Array id l) =
         warn id 2054 "Use spaces, not commas, to separate array elements."
   where
     literal (T_IndexedElement _ _ l) = literal l
+    literal (T_Annotation _ _ l) = literal l
     literal (T_NormalWord _ l) = concatMap literal l
     literal (T_Literal _ str) = str
     literal _ = ""
@@ -3729,6 +3730,13 @@ prop_checkArrayAssignmentIndices10 = verifyTree checkArrayAssignmentIndices "dec
 prop_checkArrayAssignmentIndices11 = verifyTree checkArrayAssignmentIndices "arr=( 1=value )"
 prop_checkArrayAssignmentIndices12 = verifyTree checkArrayAssignmentIndices "arr=( $a=value )"
 prop_checkArrayAssignmentIndices13 = verifyTree checkArrayAssignmentIndices "arr=( $((1+1))=value )"
+prop_checkArrayAssignmentIndices14 = verifyNotTree checkArrayAssignmentIndices "declare -A arr=(\n  # shellcheck disable=SC1003\n  [foo]=bar\n)"
+prop_checkArrayAssignmentIndices15 = verifyNotTree checkArrayAssignmentIndices "declare -A arr=(\n  # comment\n  [foo]=bar\n)"
+prop_checkArrayAssignmentIndices16 = verifyTree checkArrayAssignmentIndices "declare -A arr=(\n  # shellcheck disable=SC1003\n  bar\n)"
+prop_checkArrayAssignmentIndices17 = verifyNotTree checkArrayAssignmentIndices "declare -A arr=(\n  # shellcheck disable=SC2190\n  bar\n)"
+prop_checkArrayAssignmentIndices18 = verifyTree checkArrayAssignmentIndices "declare -A arr=(\n  # shellcheck disable=SC2190\n  foo\n  bar\n)"
+prop_checkArrayAssignmentIndices19 = verifyTree checkArrayAssignmentIndices "arr=(\n  # shellcheck disable=SC1003\n  1=value\n)"
+prop_checkArrayAssignmentIndices20 = verifyNotTree checkArrayAssignmentIndices "declare -A arr=(\n  [foo]=bar\n  # shellcheck disable=SC2190\n)"
 checkArrayAssignmentIndices params root =
     runNodeAnalysis check params root
   where
@@ -3746,6 +3754,8 @@ checkArrayAssignmentIndices params root =
                 warn id 2192 "This array element has no value. Remove spaces after = or use \"\" for empty string."
             T_IndexedElement {} ->
                 return ()
+            T_Annotation _ _ t ->
+                checkElement isAssociative t
 
             T_NormalWord _ parts ->
                 let literalEquals = do
@@ -3856,6 +3866,7 @@ checkSplittingInArrays params t =
   where
     check word = case word of
         T_NormalWord _ parts -> mapM_ checkPart parts
+        T_Annotation _ _ t -> check t
         _ -> return ()
     checkPart part = case part of
         T_DollarExpansion id _ -> forCommand id
