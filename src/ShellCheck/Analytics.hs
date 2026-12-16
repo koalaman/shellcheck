@@ -2572,19 +2572,36 @@ prop_checkUnused69 = verifyNotTree checkUnusedAssignments "var=1;if test -n \"$v
 prop_checkUnused70 = verifyNotTree checkUnusedAssignments "if [ -z \"$x\" ]; then echo 'x is not set'; fi"
 prop_checkUnused71 = verifyTree checkUnusedAssignments "x=\"${x:-1}\""
 prop_checkUnused72 = verifyTree checkUnusedAssignments ": \"${x:=1}\""
+prop_checkUnused73 = verifyNotTree checkUnusedAssignments "arr=(a b); i=1; unset 'arr[i]'; echo \"${arr[@]}\""
+prop_checkUnused74 = verifyNotTree checkUnusedAssignments "arr=(a b); i=1; unset 'arr[$i]'; echo \"${arr[@]}\""
+prop_checkUnused75 = verifyNotTree checkUnusedAssignments "arr=(a b); i=1; unset arr[i]; echo \"${arr[@]}\""
+prop_checkUnused76 = verifyNotTree checkUnusedAssignments "arr=(a b); i=1; j=0; unset \"arr[i+j]\"; echo \"${arr[@]}\""
+prop_checkUnused77 = verifyNotTree checkUnusedAssignments "arr=(a b); i=1; builtin unset -v 'arr[i]'; echo \"${arr[@]}\""
+prop_checkUnused78 = verifyTree checkUnusedAssignments "arr=(a b); i=1; unset 'arr[0]'; echo \"${arr[@]}\""
 
 checkUnusedAssignments params t = execWriter (mapM_ warnFor unused)
   where
     flow = variableFlow params
     references =
         Map.union
-            (Map.fromList
+            (Map.fromList $
                 [ (stripSuffix name, ())
                 | Reference (base, token, name) <- flow
                 , not $ isSelfDefault True token name   -- with ':' no-op the variable is not being used
                 , not $ isSetUnsetCheck token
-                ])
+                ] ++ [ (name, ()) | name <- unsetIndexReferences ])
             defaultMap
+    -- unset 'arr[i]' reads i, like ${arr[i]}. The argument is only a string and the
+    -- name may just as well be a key of an associative array, so it counts as a
+    -- use here without being a reference for the other checks.
+    unsetIndexReferences = execWriter $ doAnalysis findUnsetIndex t
+    findUnsetIndex cmd@(T_SimpleCommand _ _ (_:args))
+        | getCommandName cmd == Just "unset" = tell $ concatMap indexReferences args
+    findUnsetIndex _ = return ()
+    indexReferences arg = maybe [] getIndexReferences $ getLiteralStringExt fromGlob arg
+    -- unquoted arr[i] gets parsed with [i] as a glob
+    fromGlob (T_Glob _ s) = return s
+    fromGlob _ = Nothing
     assignments = Map.fromList
         [ (name, token)
         | Assignment (base, token, name, _) <- flow
@@ -2739,6 +2756,7 @@ prop_checkUnassignedReferences57 = verifyNotTree checkUnassignedReferences "f() 
 prop_checkUnassignedReferences58 = verifyTree checkUnassignedReferences "echo $stderr"
 prop_checkUnassignedReferences59 = verifyNotTree checkUnassignedReferences "compgen -V files -G '*'; echo \"${files[@]}\""
 prop_checkUnassignedReferences60 = verifyNotTree checkUnassignedReferences "compgen -A function -V funcs; echo \"${funcs[@]}\""
+prop_checkUnassignedReferences61 = verifyNotTree checkUnassignedReferences "declare -A m; m[foo]=1; unset 'm[foo]'"
 
 checkUnassignedReferences = checkUnassignedReferences' False
 checkUnassignedReferences' includeGlobals params t = warnings
