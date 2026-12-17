@@ -4,6 +4,8 @@
 ### Changed
 
 ### Fixed
+- SC2004: no longer warns about `$` in indices of associative arrays
+  declared with `readonly -A`
 
 ### Added
 

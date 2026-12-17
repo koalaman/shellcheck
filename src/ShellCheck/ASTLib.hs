@@ -634,7 +634,7 @@ getAssociativeArrays t =
     f :: Token -> Writer [String] ()
     f t@T_SimpleCommand {} = sequence_ $ do
         name <- getCommandName t
-        let assocNames = ["declare","local","typeset"]
+        let assocNames = ["declare","local","typeset","readonly"]
         guard $ name `elem` assocNames
         let flags = getAllFlags t
         guard $ "A" `elem` map snd flags
