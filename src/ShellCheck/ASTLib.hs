@@ -408,6 +408,7 @@ prop_getLiteralString29 = all check ["\\x1", "\\01", "\\u001", "\\U0000001"]
   where
     check prefix = getLiteralString (T_DollarSingleQuoted (Id 0) (prefix ++ "\\\\cI")) == Just "\1\\cI"
 prop_getLiteralString30 = getLiteralStringExtForShell Bash (const Nothing) (T_DollarSingleQuoted (Id 0) "\\c%\\c\\n\\c@b") == Just "\ENQ\FSn"
+prop_getLiteralString31 = getLiteralString (T_DollarSingleQuoted (Id 0) "\\x1\\U00110000\\cI") == Just "\1\\U00110000\t"
 
 -- Maybe get the literal value of a token, using a custom function
 -- to map unrecognized Tokens into strings.
@@ -463,6 +464,7 @@ getLiteralStringExtForShell shell more = g
                     _ -> '\\' : 'x' : rest
             'U' ->
                 case readHex (take 8 cs) of
+                    [(n, _)] | n < 0 || n > 0x10FFFF -> '\\' : 'U' : rest
                     [(n, s)] -> chr n : decodeEscapes (s ++ drop 8 cs)
                     _ -> '\\' : 'x' : rest
             _ ->
