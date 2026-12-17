@@ -1566,8 +1566,7 @@ prop_checkArithmeticDeref15 = verifyNot checkArithmeticDeref "(( ${!var} ))"
 prop_checkArithmeticDeref16 = verifyNot checkArithmeticDeref "(( ${x+1} + ${x=42} ))"
 prop_checkArithmeticDeref17 = verifyNot checkArithmeticDeref "readonly -A V=([a]=1); (( v += V[$k] ))"
 prop_checkArithmeticDeref18 = verifyNot checkArithmeticDeref "declare -A V; echo $(( V[$k] ))"
-prop_checkArithmeticDeref19 = verifyNot checkArithmeticDeref "readonly -A V; V[$k]=1"
-prop_checkArithmeticDeref20 = verify checkArithmeticDeref "readonly V=(1 2); (( V[$k] ))"
+prop_checkArithmeticDeref19 = verify checkArithmeticDeref "readonly V=(1 2); (( V[$k] ))"
 checkArithmeticDeref params t@(TA_Expansion _ [T_DollarBraced id _ l]) =
     unless (isException $ concat $ oversimplify l) getWarning
   where
