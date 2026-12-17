@@ -21,6 +21,7 @@
 module ShellCheck.ASTLib where
 
 import ShellCheck.AST
+import ShellCheck.Interface (Shell(..))
 import ShellCheck.Prelude
 import ShellCheck.Regex
 
@@ -396,19 +397,25 @@ prop_getLiteralString20 = getLiteralString (T_DollarSingleQuoted (Id 0) "\\u1D56
 prop_getLiteralString21 = getLiteralString (T_DollarSingleQuoted (Id 0) "\\U9z") == Just "\tz"
 prop_getLiteralString22 = getLiteralString (T_DollarSingleQuoted (Id 0) "\\u1d00.") == Just "ᴀ."
 prop_getLiteralString23 = getLiteralString (T_DollarSingleQuoted (Id 0) "\\U1D56C") == Just "𝕬"
-prop_getLiteralString24 = getLiteralString (T_DollarSingleQuoted (Id 0) "\\cI\\ci\\c?\\c%z") == Just "\t\t\DEL\ENQz"
-prop_getLiteralString25 = getLiteralString (T_DollarSingleQuoted (Id 0) "\\c\\\\n\\c\\n") == Just "\FSn\FSn"
-prop_getLiteralString26 = getLiteralString (T_DollarSingleQuoted (Id 0) "a\\c@b") == Just "a"
+prop_getLiteralString24 = getLiteralString (T_DollarSingleQuoted (Id 0) "\\cI\\ci\\c?\\c[\\c]\\c^\\c_") == Just "\t\t\DEL\ESC\GS\RS\US"
+prop_getLiteralString25 = getLiteralString (T_DollarSingleQuoted (Id 0) "\\c\\\\n") == Just "\FSn"
+prop_getLiteralString26 = all check "!0>{~@%` "
+  where
+    check c = let s = ['\\', 'c', c] in getLiteralString (T_DollarSingleQuoted (Id 0) s) == Just s
 prop_getLiteralString27 = getLiteralString (T_DollarSingleQuoted (Id 0) "\\c") == Just "\\c"
 prop_getLiteralString28 = getLiteralString (T_DollarSingleQuoted (Id 0) "\\cé") == Just "\\cé"
 prop_getLiteralString29 = all check ["\\x1", "\\01", "\\u001", "\\U0000001"]
   where
-    check prefix = getLiteralString (T_DollarSingleQuoted (Id 0) (prefix ++ "\\\\c%")) == Just "\1\\c%"
+    check prefix = getLiteralString (T_DollarSingleQuoted (Id 0) (prefix ++ "\\\\cI")) == Just "\1\\cI"
+prop_getLiteralString30 = getLiteralStringExtForShell Bash (const Nothing) (T_DollarSingleQuoted (Id 0) "\\c%\\c\\n\\c@b") == Just "\ENQ\FSn"
 
 -- Maybe get the literal value of a token, using a custom function
 -- to map unrecognized Tokens into strings.
 getLiteralStringExt :: Monad m => (Token -> m String) -> Token -> m String
-getLiteralStringExt more = g
+getLiteralStringExt = getLiteralStringExtForShell Sh
+
+getLiteralStringExtForShell :: Monad m => Shell -> (Token -> m String) -> Token -> m String
+getLiteralStringExtForShell shell more = g
   where
     allInList = fmap concat . mapM g
     g (T_DoubleQuoted _ l) = allInList l
@@ -421,13 +428,16 @@ getLiteralStringExt more = g
     g (T_DollarSingleQuoted _ s) = return $ decodeEscapes s
     g x = more x
 
-    -- Bash style $'..' decoding
+    -- POSIX requires the backslash operand of \c to be escaped.
     decodeEscapes ('\\':'c':'\\':'\\':cs) = '\FS' : decodeEscapes cs
     decodeEscapes ('\\':'c':'?':cs) = '\DEL' : decodeEscapes cs
-    decodeEscapes ('\\':'c':x:cs) | isAscii x && isPrint x =
-        case ord x `mod` 32 of
-            0 -> []  -- NUL ends the current dollar-single-quoted string.
-            n -> chr n : decodeEscapes cs
+    -- Other operands are implementation-defined and differ across shells.
+    decodeEscapes ('\\':'c':x:cs)
+        | isAsciiUpper x || isAsciiLower x || x `elem` "[]^_"
+          || (shell == Bash && isAscii x && isPrint x) =
+            case ord x `mod` 32 of
+                0 -> []  -- NUL ends the current dollar-single-quoted string.
+                n -> chr n : decodeEscapes cs
     decodeEscapes ('\\':c:cs) =
         case c of
             'a' -> '\a' : rest

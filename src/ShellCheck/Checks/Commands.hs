@@ -855,6 +855,9 @@ prop_checkPrintfVar23 = verifyNot checkPrintfVar "printf -vTODAY '%(%Y)T'"
 prop_checkPrintfVar24 = verifyNot checkPrintfVar "printf $'\\c\\\n%s' ARG"
 prop_checkPrintfVar25 = verifyNot checkPrintfVar "printf $'\\c\\\n@%s' ARG"
 prop_checkPrintfVar26 = verifyNot checkPrintfVar "printf $'\\\\c\\\n%s' ARG"
+prop_checkPrintfVar27 = verifyCodes checkPrintfVar "#!/bin/bash\nprintf $'X\\c%s.END\\n' foo" [2182]
+prop_checkPrintfVar28 = verifyCodes checkPrintfVar "#!/bin/bash\nprintf $'a\\c %s' foo" [2182]
+prop_checkPrintfVar29 = verifyNot checkPrintfVar "#!/bin/ksh\nprintf $'a\\c %s' foo"
 
 checkPrintfVar = CommandCheck (Exactly "printf") (f . arguments) where
     f (doubledash:rest) | getLiteralString doubledash == Just "--" = f rest
@@ -864,8 +867,9 @@ checkPrintfVar = CommandCheck (Exactly "printf") (f . arguments) where
     f _ = return ()
 
     check format more = do
+        shell <- asks shellType
         sequence_ $ do
-            string <- getLiteralString format
+            string <- getLiteralStringExtForShell shell (const Nothing) format
             let formats = getPrintfFormats string
             let formatCount = length formats
             let argCount = length more
