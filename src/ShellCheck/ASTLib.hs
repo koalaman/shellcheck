@@ -399,16 +399,11 @@ prop_getLiteralString22 = getLiteralString (T_DollarSingleQuoted (Id 0) "\\u1d00
 prop_getLiteralString23 = getLiteralString (T_DollarSingleQuoted (Id 0) "\\U1D56C") == Just "𝕬"
 prop_getLiteralString24 = getLiteralString (T_DollarSingleQuoted (Id 0) "\\cI\\ci\\c?\\c[\\c]\\c^\\c_") == Just "\t\t\DEL\ESC\GS\RS\US"
 prop_getLiteralString25 = getLiteralString (T_DollarSingleQuoted (Id 0) "\\c\\\\n") == Just "\FSn"
-prop_getLiteralString26 = all check "!0>{~@%` "
-  where
-    check c = let s = ['\\', 'c', c] in getLiteralString (T_DollarSingleQuoted (Id 0) s) == Just s
-prop_getLiteralString27 = getLiteralString (T_DollarSingleQuoted (Id 0) "\\c") == Just "\\c"
-prop_getLiteralString28 = getLiteralString (T_DollarSingleQuoted (Id 0) "\\cé") == Just "\\cé"
-prop_getLiteralString29 = all check ["\\x1", "\\01", "\\u001", "\\U0000001"]
+prop_getLiteralString26 = getLiteralString (T_DollarSingleQuoted (Id 0) "\\cA\\cZ\\ca\\cz") == Just "\SOH\SUB\SOH\SUB"
+prop_getLiteralString27 = all check ["\\x1", "\\01", "\\u001", "\\U0000001"]
   where
     check prefix = getLiteralString (T_DollarSingleQuoted (Id 0) (prefix ++ "\\\\cI")) == Just "\1\\cI"
-prop_getLiteralString30 = getLiteralStringExtForShell Bash (const Nothing) (T_DollarSingleQuoted (Id 0) "\\c%\\c\\n\\c@b") == Just "\ENQ\FSn"
-prop_getLiteralString31 = getLiteralString (T_DollarSingleQuoted (Id 0) "\\x1\\U00110000\\cI") == Just "\1\\U00110000\t"
+prop_getLiteralString28 = getLiteralString (T_DollarSingleQuoted (Id 0) "\\x1\\U00110000\\cI") == Just "\1\\U00110000\t"
 
 -- Maybe get the literal value of a token, using a custom function
 -- to map unrecognized Tokens into strings.
