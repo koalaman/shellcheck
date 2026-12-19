@@ -521,7 +521,8 @@ var2=$var2                        # Variable assigned to itself
 [ x$var = xval ]                  # Antiquated x-comparisons
 ls() { ls -l "$@"; }              # Infinitely recursive wrapper
 alias ls='ls -l'; ls foo          # Alias used before it takes effect
-for x; do for x; do               # Nested loop uses same variable
+for x; do for x; do               # Nested loop uses same variable name
+set -o pipefail; cmd | grep -q x  # pipefail interferes with grep -q
 while getopts "a" f; do case $f in "b") # Unhandled getopts flags
 ```
 

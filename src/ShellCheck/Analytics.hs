@@ -395,21 +395,6 @@ dist a b
 
 hasFloatingPoint params = shellType params == Ksh
 
--- Checks whether the current parent path is part of a condition
-isCondition (x NE.:| xs) = foldr go (const False) xs x
-  where
-    go _ _ T_BatsTest{} = True -- count anything in a @test as conditional
-    go parent go_rest child =
-        getId child `elem` map getId (getConditionChildren parent) || go_rest parent
-    getConditionChildren t =
-        case t of
-            T_AndIf _ left right -> [left]
-            T_OrIf id left right -> [left]
-            T_IfExpression id conditions elses -> concatMap (take 1 . reverse . fst) conditions
-            T_WhileExpression id c l -> take 1 . reverse $ c
-            T_UntilExpression id c l -> take 1 . reverse $ c
-            _ -> []
-
 -- helpers to build replacements
 replaceStart id params n r =
     let tp = tokenPositions params
@@ -2575,13 +2560,42 @@ prop_checkUnused54 = verifyNotTree checkUnusedAssignments "#!/usr/bin/env bats\n
 prop_checkUnused55 = verifyTree checkUnusedAssignments "run=1"
 prop_checkUnused56 = verifyNotTree checkUnusedAssignments "run foo bar"
 prop_checkUnused57 = verifyTree checkUnusedAssignments "#!/usr/bin/env bats\n@test 'foo' { output=$(true); }"
+prop_checkUnused58 = verifyTree checkUnusedAssignments "while getopts ':a' opt; do case ${opt} in 'a') var=1 ;; *) ;; esac; done; shift $((OPTIND - 1)); var=${var:-0}"
+prop_checkUnused59 = verifyNotTree checkUnusedAssignments "while getopts ':a' opt; do case ${opt} in 'a') var=1 ;; *) ;; esac; done; shift $((OPTIND - 1)); var=${var:-0}; echo ${var}"
+prop_checkUnused60 = verifyTree checkUnusedAssignments "var=1;if [[ -n $var ]]; then echo var is set but unused; fi"
+prop_checkUnused61 = verifyNotTree checkUnusedAssignments "var=1;if [[ -n $var ]]; then echo \"$var\"; fi"
+prop_checkUnused62 = verifyTree checkUnusedAssignments "if [[ -z $var ]]; then var=default; fi"
+prop_checkUnused63 = verifyNotTree checkUnusedAssignments "var=1;if [[ -n $var ]]; then var=default; fi; echo \"$var\""
+prop_checkUnused64 = verifyTree checkUnusedAssignments "var=1;x=2;if [[ -z $var && -n $x ]]; then echo \"x is $x\"; var=default; fi"
+prop_checkUnused65 = verifyNotTree checkUnusedAssignments "var=1;x=2;if [[ -z $var && -n $x ]]; then var=default; fi; echo \"x is $x\"; echo \"var is $var\""
+prop_checkUnused66 = verifyTree checkUnusedAssignments "if [ -z \"$var\" ]; then var=default; fi"
+prop_checkUnused67 = verifyNotTree checkUnusedAssignments "var=1;if [ -n \"$var\" ]; then var=default; fi; echo \"$var\""
+prop_checkUnused68 = verifyTree checkUnusedAssignments "if test -z \"$var\"; then var=default; fi"
+prop_checkUnused69 = verifyNotTree checkUnusedAssignments "var=1;if test -n \"$var\"; then var=default; fi; echo \"$var\""
+prop_checkUnused70 = verifyNotTree checkUnusedAssignments "if [ -z \"$x\" ]; then echo 'x is not set'; fi"
+prop_checkUnused71 = verifyTree checkUnusedAssignments "x=\"${x:-1}\""
+prop_checkUnused72 = verifyTree checkUnusedAssignments ": \"${x:=1}\""
 
 checkUnusedAssignments params t = execWriter (mapM_ warnFor unused)
   where
     flow = variableFlow params
-    references = Map.union (Map.fromList [(stripSuffix name, ()) | Reference (base, token, name) <- flow]) defaultMap
-
-    assignments = Map.fromList [(name, token) | Assignment (base, token, name, _) <- flow, isVariableName name, not $ isBats base]
+    references =
+        Map.union
+            (Map.fromList
+                [ (stripSuffix name, ())
+                | Reference (base, token, name) <- flow
+                , not $ isSelfDefault True token name   -- with ':' no-op the variable is not being used
+                , not $ isSetUnsetCheck token
+                ])
+            defaultMap
+    assignments = Map.fromList
+        [ (name, token)
+        | Assignment (base, token, name, _) <- flow
+        , isVariableName name
+        , not $ isBats base
+        , not $ isSelfDefault False token name  -- with ':' no-op the variable is being assigned
+        , not $ isSetUnsetCheck token
+        ]
     -- Variables set by bats' run (or pretended to be set by @test)
     -- are for the caller to check, if needed
     isBats t = case t of
@@ -2598,6 +2612,75 @@ checkUnusedAssignments params t = execWriter (mapM_ warnFor unused)
 
     stripSuffix = takeWhile isVariableChar
     defaultMap = Map.fromList $ zip internalVariables $ repeat ()
+
+    -- Operators that only test whether a variable is set or empty/unset,
+    -- and so don't count as using its value.
+    setunsetOps = ["-z", "-n"]
+
+    -- True for a reference that just uses the operands of -z/-n or their negation, as in
+    --   [[ -z ${var} ]], [[ -n ${var} ]], [[ ! -z ${var} ]], [[ ! -n ${var} ]]
+    --   [ -z "$var" ], [ -n "$var" ], [ ! -z "$var" ], [ ! -n "$var" ]
+    --   test -z "$var", test -n "$var", test ! -z "$var", test ! -n "$var"
+    isSetUnsetCheck :: Token -> Bool
+    isSetUnsetCheck token = go token (NE.tail $ getPath (parentMap params) token)
+      where
+        -- 'child' is the node we just came from, so for 'test'
+        -- we can tell which argument it was.
+        go child (parent:rest) =
+            case parent of
+                -- Only look through wrappers that contain nothing else,
+                -- so "${var}suffix" or "$var$other" still count as uses.
+                T_NormalWord _ [_]   -> go parent rest
+                T_DoubleQuoted _ [_] -> go parent rest
+                -- [ ... ] and [[ ... ]]
+                TC_Unary _ _ op _    -> op `elem` setunsetOps
+                -- test -z "$var" / test -n "$var"
+                T_SimpleCommand _ _ (cmd:args)
+                    | getLiteralString cmd `elem` [Just "test", Just "["] ->
+                        afterUnsetOp (getId child) args
+                _ -> False
+        go _ [] = False
+
+        afterUnsetOp cid args =
+            or [ getLiteralString a `elem` map Just setunsetOps && getId b == cid
+               | (a, b) <- zip args (drop 1 args)
+               ]
+
+    -- True for a reference like ${var:-0}, ${var-0}, ${var:=0} or ${var=0}
+    -- whose result is assigned straight back to the same variable, as in
+    --   var="${var:-0}"
+    -- If allowColon is set, also true for ${var:=0} or ${var=0} used as an
+    -- argument to the no-op ':', where the expansion does the assignment:
+    --   : "${var:=0}"
+    --   : ${var=0}
+    isSelfDefault :: Bool -> Token -> String -> Bool
+    isSelfDefault allowColon token name =
+        case token of
+            T_DollarBraced _ _ l ->
+                case stripPrefix name (concat $ oversimplify l) of
+                    Just rest -> go rest (NE.tail $ getPath (parentMap params) token)
+                    Nothing   -> False
+            _ -> False
+      where
+        defaultOps = [":-", "-", ":=", "="]
+        assigningOps  = [":=", "="]
+
+        hasOp ops rest = any (`isPrefixOf` rest) ops
+
+        go rest (parent:ancestors) =
+            case parent of
+                T_NormalWord {}   -> go rest ancestors
+                T_DoubleQuoted {} -> go rest ancestors
+                -- var="${var:-0}"
+                T_Assignment _ _ var _ _ ->
+                    var == name && hasOp defaultOps rest
+                -- : "${var:=0}"
+                T_SimpleCommand _ _ (cmd:_) ->
+                    allowColon
+                        && getLiteralString cmd `elem` [Just ":", Just "true"]
+                        && hasOp assigningOps rest
+                _ -> False
+        go _ [] = False
 
 prop_checkUnassignedReferences1 = verifyTree checkUnassignedReferences "echo $foo"
 prop_checkUnassignedReferences2 = verifyNotTree checkUnassignedReferences "foo=hello; echo $foo"
@@ -3131,14 +3214,17 @@ checkOverridingPath _ _ = return ()
 prop_checkTildeInPath1 = verify checkTildeInPath "PATH=\"$PATH:~/bin\""
 prop_checkTildeInPath2 = verify checkTildeInPath "PATH='~foo/bin'"
 prop_checkTildeInPath3 = verifyNot checkTildeInPath "PATH=~/bin"
-checkTildeInPath _ (T_SimpleCommand _ vars _) =
-    mapM_ checkVar vars
+prop_checkTildeInPath4 = verify checkTildeInPath "export PATH=\"$PATH:~/b\""
+prop_checkTildeInPath5 = verify checkTildeInPath "export PATH=$PATH:\"~/c\""
+prop_checkTildeInPath6 = verify checkTildeInPath "declare -x PATH=\"$PATH:~/d\""
+prop_checkTildeInPath7 = verify checkTildeInPath "typeset -x PATH=\"$PATH:~/e\""
+prop_checkTildeInPath8 = verify checkTildeInPath "f() { local PATH=\"$PATH:~/f\"; }"
+-- Match T_Assignment directly so PATH=… args of export/declare/typeset/local
+-- are covered, not only prefix assignments on a simple command.
+checkTildeInPath _ (T_Assignment id Assign "PATH" [] (T_NormalWord _ parts))
+    | any (\x -> isQuoted x && hasTilde x) parts =
+        warn id 2147 "Literal tilde in PATH works poorly across programs."
   where
-    checkVar (T_Assignment id Assign "PATH" [] (T_NormalWord _ parts))
-        | any (\x -> isQuoted x && hasTilde x) parts =
-            warn id 2147 "Literal tilde in PATH works poorly across programs."
-    checkVar _ = return ()
-
     hasTilde t = '~' `elem` onlyLiteralString t
     isQuoted T_DoubleQuoted {} = True
     isQuoted T_SingleQuoted {} = True
@@ -5047,6 +5133,16 @@ prop_checkSetESuppressed16 = verifyTree    checkSetESuppressed "set -e; f(){ :; 
 prop_checkSetESuppressed17 = verifyNotTree checkSetESuppressed "set -e; f(){ :; }; g(){ :; }; g f"
 prop_checkSetESuppressed18 = verifyNotTree checkSetESuppressed "set -e; shopt -s inherit_errexit; f(){ :; }; x=$(f)"
 prop_checkSetESuppressed19 = verifyNotTree checkSetESuppressed "set -e; set -o posix; f(){ :; }; x=$(f)"
+prop_checkSetESuppressed20 = verifyTree    checkSetESuppressed "set -e; set -o pipefail; f(){ :; }; x=$(f)"
+prop_checkSetESuppressed21 = verifyTree    checkSetESuppressed "set -e; set +o inherit_errexit; f(){ :; }; x=$(f)"
+prop_checkSetESuppressed22 = verifyTree    checkSetESuppressed "set -e; set -o vi; f(){ :; }; x=$(f)"
+prop_checkSetESuppressed23 = verifyTree    checkSetESuppressed "set -e; set -o noglob; f(){ :; }; x=$(f)"
+prop_checkSetESuppressed24 = verifyNotTree checkSetESuppressed "set -e; shopt -s inherit_errexit; set -o pipefail; f(){ :; }; x=$(f)"
+prop_checkSetESuppressed24B = verifyNotTree checkSetESuppressed "builtin set -e; builtin shopt -s inherit_errexit; builtin set -o pipefail; f(){ :; }; x=$(f)"
+prop_checkSetESuppressed25 = verifyTree    checkSetESuppressed "set -e; shopt -u inherit_errexit; set -o pipefail; f(){ :; }; x=$(f)"
+prop_checkSetESuppressed26 = verifyTree    checkSetESuppressed "set -e; set -euo pipefail; f(){ :; }; x=$(f)"
+prop_checkSetESuppressed27 = verifyTree    checkSetESuppressed "builtin set -e; builtin set -euo pipefail; f(){ :; }; x=$(f)"
+
 checkSetESuppressed params t =
     if hasErrexit params then runNodeAnalysis checkNode params t else []
   where
@@ -5299,6 +5395,11 @@ prop_checkOverwrittenExitCode8 = verifyNot checkOverwrittenExitCode "[ 1 -eq 2 ]
 prop_checkOverwrittenExitCode9  = verifyNot checkOverwrittenExitCode "[[ -e \"./lockfile\" ]] || retval=$?"
 prop_checkOverwrittenExitCode10 = verifyNot checkOverwrittenExitCode "[ -e \"./lockfile\" ] || retval=$?"
 prop_checkOverwrittenExitCode11 = verifyNot checkOverwrittenExitCode "[ 1 -eq 2 ] && status=$?"
+prop_checkOverwrittenExitCode12 = verify checkOverwrittenExitCode "x; printf '%d' $?; [ $? -eq 0 ]"
+prop_checkOverwrittenExitCode13 = verifyNot checkOverwrittenExitCode "read -r x; [ $? -eq 0 ]"
+prop_checkOverwrittenExitCode14 = verifyNot checkOverwrittenExitCode "x; echo $! > pid; [ $? -eq 0 ]"
+prop_checkOverwrittenExitCode15 = verifyNot checkOverwrittenExitCode "x; printf \"%s\" \"$passwd\" >> /etc/passwd; [ $? -gt 0 ]"
+prop_checkOverwrittenExitCode16 = verifyNot checkOverwrittenExitCode "x & echo $! > /var/something/pid; [ $? -eq 0 ] || ..."
 checkOverwrittenExitCode params t =
     case t of
         T_DollarBraced id _ val | getLiteralString val == Just "?" -> check id
@@ -5336,10 +5437,21 @@ checkOverwrittenExitCode params t =
         all (\c -> CF.doesPostDominate cfga (getId t) c) testIds
 
     isPrinting t =
-        case getCommandBasename t of
-            Just "echo" -> True
-            Just "printf" -> True
-            _ -> False
+        if hasRedirection t == Just True
+        then
+            -- If the command writes somewhere, that's probably what the user wanted to check
+            False
+        else
+            case getCommandBasename t of
+                Just "echo" -> True
+                Just "printf" -> True
+                _ -> False
+
+    hasRedirection :: Token -> Maybe Bool
+    hasRedirection simpleCmd = do
+        -- The CFG annotates exit statuses with their SimpleCommand, so we have to look up the surrounding Redircting:
+        T_Redirecting _ list _ <- getClosestCommand (parentMap params) simpleCmd
+        return . not . null $ list
 
     isInAssignment tokenId =
         let token = Map.lookup tokenId (idMap params)

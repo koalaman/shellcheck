@@ -697,6 +697,11 @@ readConditionContents single =
         return term
 
     readCondNot = do
+        notFollowedBy2 $ do
+            readEscaped $ string "!"
+            spacingOrLf
+            choice $ map (try . string) binaryTestOps
+
         start <- startSpan
         if single then void (try (readRegularOrEscaped (string "!"))) else void (char '!')
         id <- endSpan start
@@ -950,6 +955,13 @@ prop_readCondition27 = not $ isOk readConditionCommand "[[ x ]] foo"
 prop_readCondition28 = isOk readCondition "[[ x = [\"$1\"] ]]"
 prop_readCondition29 = isOk readCondition "[[ x = [*] ]]"
 prop_readCondition30 = isOk readCondition "[ \\! \\( -e foo -a -e bar \\) ]"
+prop_readCondition31 = isOk readCondition "[ '!' = $x ]"
+prop_readCondition32 = isOk readCondition "[ \"!\" = $x ]"
+prop_readCondition33 = isOk readCondition "[ \\! = $x ]"
+prop_readCondition34 = isWarning readCondition "[ !x = $x ]"
+prop_readCondition35 = isWarning readCondition "[ \\!x = $x ]"
+prop_readCondition36 = isWarning readCondition "[ '!'x = $x ]"
+prop_readCondition37 = isOk readCondition "[ '!' x = $x ]"
 
 readCondition = called "test expression" $ do
     opos <- getPosition
@@ -1093,10 +1105,13 @@ readAnnotationWithoutPrefix sandboxed = do
                 pos <- getPosition
                 value <- plainOrQuoted $ many1 letter
                 case value of
-                    "true" -> return [ExtendedAnalysis True]
-                    "false" -> return [ExtendedAnalysis False]
+                    "true" -> return [ExtendedAnalysis EAAFull]
+                    "false" -> return [ExtendedAnalysis EAANone]
+                    "full" -> return [ExtendedAnalysis EAAFull]
+                    "local" -> return [ExtendedAnalysis EAALocal]
+                    "none" -> return [ExtendedAnalysis EAANone]
                     _ -> do
-                        parseNoteAt pos ErrorC 1146 "Unknown extended-analysis value. Expected true/false."
+                        parseNoteAt pos ErrorC 1146 "Unknown extended-analysis value. Expected full/local/none (or true/false)."
                         return []
 
             "external-sources" -> do
@@ -2164,6 +2179,10 @@ prop_readSimpleCommand12 = isWarning readSimpleCommand "elsif foo"
 prop_readSimpleCommand13 = isWarning readSimpleCommand "ElseIf foo"
 prop_readSimpleCommand14 = isWarning readSimpleCommand "elseif[$i==2]"
 prop_readSimpleCommand15 = isWarning readSimpleCommand "trap 'foo\"bar' INT"
+prop_readSimpleCommand16 = isOk readSimpleCommand "builtin export foo=(bar baz)"
+prop_readSimpleCommand17 = isOk readSimpleCommand "builtin declare -a foo=(bar baz)"
+prop_readSimpleCommand18 = isNotOk readSimpleCommand "builtin echo foo=(bar baz)"
+prop_readSimpleCommand19 = isNotOk readSimpleCommand "echo export foo=(bar baz)"
 readSimpleCommand = called "simple command" $ do
     prefix <- option [] readCmdPrefix
     skipAnnotationAndWarn
@@ -2179,10 +2198,13 @@ readSimpleCommand = called "simple command" $ do
       Just cmd -> do
             validateCommand cmd
             -- We have to ignore possible parsing problems from the lookAhead parser
-            firstArgument <- ignoreProblemsOf . optionMaybe . try . lookAhead $ readCmdWord
+            -- Only look ahead after `builtin`: parsing every first argument twice doubles the work per nested $(..)
+            firstArgument <- if isCommand ["builtin"] cmd
+                then ignoreProblemsOf . optionMaybe . try . lookAhead $ readCmdWord
+                else return Nothing
             suffix <- option [] $ getParser readCmdSuffix
                     -- If `export` or other modifier commands are called with `builtin` we have to look at the first argument
-                    (if isCommand ["builtin"] cmd then fromMaybe cmd firstArgument else cmd) [
+                    (fromMaybe cmd firstArgument) [
                         (["declare", "export", "local", "readonly", "typeset"], readModifierSuffix),
                         (["time"], readTimeSuffix),
                         (["let"], readLetSuffix),
@@ -3242,6 +3264,11 @@ prop_readShebang4 = isWarning readShebang "! /bin/sh"
 prop_readShebang5 = isWarning readShebang "\n#!/bin/sh"
 prop_readShebang6 = isWarning readShebang " # Copyright \n!#/bin/bash"
 prop_readShebang7 = isNotOk readShebang "# Copyright \nfoo\n#!/bin/bash"
+prop_readShebang8 = isWarning readShebang "#  !/bin/bash\n"
+prop_readShebang9 = isNotOk readShebang "#  !   Grave\n"
+prop_readShebang10 = isWarning readShebang "# Copyright\n# ! /bin/bash\n"
+prop_readShebang11 = isNotOk readShebang "# Some of the accent codes:\n#  !   Grave\n"
+prop_readShebang12 = isWarning readShebang "# Some of the accent codes:\n#  !   Grave\n#!/bin/bash\n"
 readShebang = do
     start <- startSpan
     anyShebang <|> try readMissingBang <|> try withHeader
@@ -3275,6 +3302,8 @@ readShebang = do
         middlePos <- getPosition
         middleSpaces <- skipSpaces
         char '!'
+        -- Don't consider a comment like "#  ! Note" a shebang unless a path follows
+        when middleSpaces $ void ensurePathAhead
         when startSpaces $
             parseProblemAt startPos ErrorC 1114
                 "Remove leading spaces before the shebang."
