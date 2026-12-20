@@ -37,7 +37,7 @@
     the version is changed. If two states have the same version number,
     a merge is skipped on the grounds that they are identical. It is easy
     to unintentionally forget to update/invalidate the version number,
-    and bugs will ensure.
+    and bugs will ensue.
 
     For performance reasons, the entire code runs in plain ST, with a manual
     context object Ctx being passed around. It relies heavily on mutable
@@ -334,7 +334,7 @@ data VariableState = VariableState {
 -- Whether or not the value needs quoting (has spaces/globs), or we don't know
 data SpaceStatus = SpaceStatusEmpty | SpaceStatusClean | SpaceStatusDirty deriving (Show, Eq, Ord, Generic, NFData)
 --
--- Whether or not the value needs quoting (has spaces/globs), or we don't know
+-- Whether or not the value is an integer, or we don't know
 data NumericalStatus = NumericalStatusUnknown | NumericalStatusEmpty | NumericalStatusMaybe | NumericalStatusDefinitely deriving (Show, Eq, Ord, Generic, NFData)
 
 -- The set of possible sets of properties for this variable
@@ -1411,7 +1411,7 @@ analyzeControlFlow params t =
         merged <- mergeAllStates ctx list
         return (node, merged)
 
-    -- Get the all the functions defined in an InternalState
+    -- Get all the functions defined in an InternalState
     getFunctionTargets :: InternalState -> M.Map Node FunctionDefinition
     getFunctionTargets state =
         let

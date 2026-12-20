@@ -654,7 +654,7 @@ getReferencedVariableCommand _ = []
 --   BaseCommand :: Token,     -- The command/structure assigning the variable, i.e. declare foo=bar
 --   AssignmentToken :: Token, -- The specific part that assigns this variable, i.e. foo=bar
 --   VariableName :: String,   -- The variable name, i.e. foo
---   VariableValue :: DataType -- A description of the value being assigned, i.e. "Literal string with value foo"
+--   VariableValue :: DataType -- A description of the value being assigned, i.e. "Literal string with value bar"
 -- )
 getModifiedVariableCommand base@(T_SimpleCommand id cmdPrefix (T_NormalWord _ (T_Literal _ x:_):rest)) =
    filter (\(_,_,s,_) -> not ("-" `isPrefixOf` s)) $

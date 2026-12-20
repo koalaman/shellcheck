@@ -254,7 +254,7 @@ dfaToGraphViz analysis = cfgToGraphVizWith label $ CF.graph analysis
                     ]
 
 
--- Dump an Control Flow Graph to GraphViz with a given node formatter
+-- Dump a Control Flow Graph to GraphViz with a given node formatter
 cfgToGraphVizWith :: (LNode CFNode -> String) -> CFGraph -> String
 cfgToGraphVizWith nodeLabel graph = concat [
     "digraph {\n",

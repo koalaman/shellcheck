@@ -190,7 +190,7 @@ shellFromFilename filename = listToMaybe candidates
                       ,(".dash", Dash)
                       ,(".envrc", Bash)]
                       -- The `.sh` is too generic to determine the shell:
-                      -- We fallback to Bash in this case and emit SC2148 if there is no shebang
+                      -- We fall back to Bash in this case and emit SC2148 if there is no shebang
     candidates =
         [sh | (ext,sh) <- shellExtensions, ext `isSuffixOf` filename]
 

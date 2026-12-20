@@ -31,7 +31,7 @@ import Data.Semigroup
 import GHC.Exts (sortWith)
 import Test.QuickCheck
 
--- The Ranged class is used for types that has a start and end position.
+-- The Ranged class is used for types that have a start and end position.
 class Ranged a where
     start   :: a -> Position
     end     :: a -> Position
