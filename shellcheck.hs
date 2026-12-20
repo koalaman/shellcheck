@@ -75,6 +75,7 @@ instance Monoid Status where
 data Options = Options {
     checkSpec        :: CheckSpec,
     externalSources  :: Bool,
+    stopOnFailure    :: Bool,
     sourcePaths      :: [FilePath],
     formatterOptions :: FormatterOptions,
     minSeverity      :: Severity,
@@ -84,6 +85,7 @@ data Options = Options {
 defaultOptions = Options {
     checkSpec = emptyCheckSpec,
     externalSources = False,
+    stopOnFailure = False,
     sourcePaths = [],
     formatterOptions = newFormatterOptions {
         foColorOption = ColorAuto
@@ -127,6 +129,8 @@ options = [
     Option "S" ["severity"]
         (ReqArg (Flag "severity") "SEVERITY")
         "Minimum severity of errors to consider (error, warning, info, style)",
+    Option "" ["stop-on-failure"]
+        (NoArg $ Flag "stop-on-failure" "true") "Stop after the first file with issues or a read error",
     Option "V" ["version"]
         (NoArg $ Flag "version" "true") "Print version information",
     Option "W" ["wiki-link-count"]
@@ -244,12 +248,7 @@ process flags files = do
             throwError SupportFailure
         Just f -> ExceptT $ fmap Right f
 
-    lift $ do
-        rcReadFailed <- newIORef False
-        sys <- ioInterface options allFiles (writeIORef rcReadFailed True)
-        status <- runFormatter sys formatter options allFiles
-        failed <- readIORef rcReadFailed
-        return $ if failed then RuntimeException else status
+    lift $ runFormatter formatter options allFiles
 
   where
     readFilesFrom :: FilePath -> ExceptT Status IO [FilePath]
@@ -268,26 +267,31 @@ process flags files = do
 
 
 
-runFormatter :: SystemInterface IO -> Formatter -> Options -> [FilePath]
-            -> IO Status
-runFormatter sys format options files = do
+runFormatter :: Formatter -> Options -> [FilePath] -> IO Status
+runFormatter format options files = do
+    rcReadFailed <- newIORef False
+    sys <- ioInterface options files (writeIORef rcReadFailed True)
+    let run [] status = return status
+        run (file:rest) status = do
+            newStatus <- process sys file `catch` handler file
+            failed <- readIORef rcReadFailed
+            let result = if failed then RuntimeException else status `mappend` newStatus
+            if stopOnFailure options && result /= NoProblems
+                then return result
+                else run rest $! result
     header format
-    result <- foldM f NoProblems files
+    result <- run files NoProblems
     footer format
     return result
   where
-    f :: Status -> FilePath -> IO Status
-    f status file = do
-        newStatus <- process file `catch` handler file
-        return $! status `mappend` newStatus
     handler :: FilePath -> IOException -> IO Status
     handler file e = reportFailure file (show e)
     reportFailure file str = do
         onFailure format file str
         return RuntimeException
 
-    process :: FilePath -> IO Status
-    process filename = do
+    process :: SystemInterface IO -> FilePath -> IO Status
+    process sys filename = do
         input <- siReadFile sys Nothing filename
         either (reportFailure filename) check input
       where
@@ -412,6 +416,11 @@ parseOption flag options =
                 checkSpec = (checkSpec options) {
                     csMinSeverity = option
                 }
+            }
+
+        Flag "stop-on-failure" _ ->
+            return options {
+                stopOnFailure = True
             }
 
         Flag "wiki-link-count" countString -> do

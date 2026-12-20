@@ -120,6 +120,13 @@ not warn at all, as `ksh` supports decimals in arithmetic contexts.
     severity are *error*, *warning*, *info* and *style*.
     The default is *style*.
 
+**--stop-on-failure**
+
+:   Stop after the first file that would give a nonzero exit status.
+    ShellCheck still reports all issues for that file in the selected format.
+    By default, ShellCheck continues with the remaining files unless
+    **-f quiet** is used.
+
 **-V**,\ **--version**
 
 :   Print version information and exit.
@@ -401,7 +408,7 @@ invocation.
 ShellCheck uses the following exit codes:
 
 + 0: All files successfully scanned with no issues.
-+ 1: All files successfully scanned with some issues.
++ 1: Some issues found in the files scanned.
 + 2: Some files could not be processed (e.g. file not found).
 + 3: ShellCheck was invoked with bad syntax (e.g. unknown flag).
 + 4: ShellCheck was invoked with bad options (e.g. unknown formatter).
