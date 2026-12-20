@@ -67,6 +67,8 @@ EOF
 echo $1
 EOF
 
+output=$("$sc" --stop-on-failure -f gcc - . <<< '#!/bin/csh')
+[[ $? == 1 && "$output" == *SC1071* ]] || die "Expected ShellCheck to stop before reading the directory"
 
 echo "Success"
 exit 0
