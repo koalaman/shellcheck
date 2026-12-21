@@ -269,7 +269,8 @@ makeParameters spec = params
 isOptionSet :: [Char] -> Maybe Char -> Token -> Bool
 isOptionSet longOpt shortOpt root = isNothing $ doAnalysis (guard . not . isSetOption) root
   where
-    shebangRegex c = mkRegex $ "[[:space:]]-[^-]*" ++ [c]
+    -- The option letter must be in the same word as the dash, so `#!/usr/bin/env -S bash` is not `-a`.
+    shebangRegex c = mkRegex $ "[[:space:]]-[^-[:space:]]*" ++ [c]
     isSetOption t =
         case t of
             T_Script _ (T_Literal _ str) _ | isJust shortOpt ->
