@@ -775,6 +775,14 @@ prop_executableFromShebang8 = executableFromShebang "/usr/bin/env --split-string
 prop_executableFromShebang9 = executableFromShebang "/usr/bin/env foo=bar dash" == "dash"
 prop_executableFromShebang10 = executableFromShebang "/bin/busybox sh" == "busybox sh"
 prop_executableFromShebang11 = executableFromShebang "/bin/busybox ash" == "busybox ash"
+prop_executableFromShebang12 = executableFromShebang "/usr/bin/env -S -i V=\"x y\" sh" == "sh"
+prop_executableFromShebang13 = executableFromShebang "/usr/bin/env --split-string='V=it\\'s here'  dash -x" == "dash"
+prop_executableFromShebang14 = executableFromShebang "/usr/bin/env -S V=\"x\\\" y\\\\\" python" == "python"
+prop_executableFromShebang15 = executableFromShebang "/usr/bin/env -S MY_VAR='x\\_y z'\\_sh" == "sh"
+prop_executableFromShebang16 = executableFromShebang "/usr/bin/env -S V=\"it's fine\"" == ""
+prop_executableFromShebang17 = executableFromShebang "/usr/bin/env -S V='x sh" == "sh"
+prop_executableFromShebang18 = executableFromShebang "/usr/bin/env my\\_shell" == "my\\_shell"
+prop_executableFromShebang19 = executableFromShebang "/usr/bin/env -S V=x\\ sh" == "sh"
 
 -- Get the shell executable from a string like '/usr/bin/env bash'
 executableFromShebang :: String -> String
@@ -783,7 +791,8 @@ executableFromShebang = shellFor
     re = mkRegex "/env +(-S|--split-string=?)? *(.*)"
     shellFor s | s `matches` re =
         case matchRegex re s of
-            Just [flag, shell] -> fromEnvArgs (words shell)
+            Just ["", shell] -> fromEnvArgs (words shell)
+            Just [_, shell] -> fromEnvArgs (envWords shell)
             _ -> ""
     shellFor sb =
         case words sb of
@@ -797,6 +806,23 @@ executableFromShebang = shellFor
             (first:args) | basename first == "env" ->
                 fromEnvArgs args
             (first:_) -> basename first
+
+    -- Keep quoted assignments together when looking for the command in env -S.
+    envWords s = word Nothing [] s
+      where
+        word Nothing acc [] = [reverse acc]
+        word _ _ [] = words s
+        word Nothing acc ('\\':'_':cs) = endWord acc cs
+        word quote acc ('\\':c:cs) | c `elem` "'\"\\" = word quote (c:'\\':acc) cs
+        word quote acc (c:cs)
+            | isNothing quote && isSpace c = endWord acc cs
+            | quote == Just c = next Nothing
+            | isNothing quote && c `elem` "'\"" = next (Just c)
+            | otherwise = next quote
+          where
+            next q = word q (c:acc) cs
+        endWord [] cs = envWords cs
+        endWord acc cs = reverse acc : envWords cs
 
     fromEnvArgs args = fromMaybe "" $ find (notElem '=') $ skipFlags args
     basename s = reverse . takeWhile (/= '/') . reverse $ s
