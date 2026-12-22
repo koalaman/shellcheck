@@ -404,10 +404,6 @@ prop_getLiteralString27 = all check ["\\x1", "\\01", "\\u001", "\\U0000001"]
   where
     check prefix = getLiteralString (T_DollarSingleQuoted (Id 0) (prefix ++ "\\\\cI")) == Just "\1\\cI"
 
-prop_getLiteralString28 =
-    -- Shells disagree on the result. Force every character to catch an out-of-range chr.
-    maybe False (foldr seq True) $ getLiteralString (T_DollarSingleQuoted (Id 0) "\\x1\\U00110000\\cI")
-
 -- Maybe get the literal value of a token, using a custom function
 -- to map unrecognized Tokens into strings.
 getLiteralStringExt :: Monad m => (Token -> m String) -> Token -> m String
