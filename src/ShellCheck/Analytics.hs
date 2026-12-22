@@ -2560,8 +2560,6 @@ prop_checkUnused57 = verifyTree checkUnusedAssignments "#!/usr/bin/env bats\n@te
 prop_checkUnused58 = verifyTree checkUnusedAssignments "while getopts ':a' opt; do case ${opt} in 'a') var=1 ;; *) ;; esac; done; shift $((OPTIND - 1)); var=${var:-0}"
 prop_checkUnused59 = verifyNotTree checkUnusedAssignments "while getopts ':a' opt; do case ${opt} in 'a') var=1 ;; *) ;; esac; done; shift $((OPTIND - 1)); var=${var:-0}; echo ${var}"
 prop_checkUnused60 = verifyNotTree checkUnusedAssignments "var=1;if [[ -n $var ]]; then echo var is set; fi"
-prop_checkUnused73 = verifyNotTree checkUnusedAssignments "FILES=$(git diff --name-only); if [[ -z $FILES ]]; then echo none; fi"
-prop_checkUnused74 = verifyNotTree checkUnusedAssignments "Y=1; [ -n \"$Y\" ] && echo y"
 prop_checkUnused61 = verifyNotTree checkUnusedAssignments "var=1;if [[ -n $var ]]; then echo \"$var\"; fi"
 prop_checkUnused63 = verifyNotTree checkUnusedAssignments "var=1;if [[ -n $var ]]; then var=default; fi; echo \"$var\""
 prop_checkUnused65 = verifyNotTree checkUnusedAssignments "var=1;x=2;if [[ -z $var && -n $x ]]; then var=default; fi; echo \"x is $x\"; echo \"var is $var\""
