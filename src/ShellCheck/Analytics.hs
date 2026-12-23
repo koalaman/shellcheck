@@ -2739,11 +2739,22 @@ prop_checkUnassignedReferences57 = verifyNotTree checkUnassignedReferences "f() 
 prop_checkUnassignedReferences58 = verifyTree checkUnassignedReferences "echo $stderr"
 prop_checkUnassignedReferences59 = verifyNotTree checkUnassignedReferences "compgen -V files -G '*'; echo \"${files[@]}\""
 prop_checkUnassignedReferences60 = verifyNotTree checkUnassignedReferences "compgen -A function -V funcs; echo \"${funcs[@]}\""
+prop_checkUnassignedReferences61 = verifyTree checkUnassignedReferences "declare -a arr=(foo bar); unset \"arr[x]\""
+prop_checkUnassignedReferences62 = verifyTree checkUnassignedReferences "arr=(foo bar); unset 'arr[$x]'"
+prop_checkUnassignedReferences63 = verifyTree checkUnassignedReferences "arr=(foo bar); unset arr[x]"
+prop_checkUnassignedReferences64 = verifyTree checkUnassignedReferences "arr=(foo bar); y=0; builtin unset -v 'arr[y+x]'"
+prop_checkUnassignedReferences65 = verifyNotTree checkUnassignedReferences "arr=(foo bar); x=0; unset 'arr[x]' 'arr[$x+1]' arr[x]"
+prop_checkUnassignedReferences66 = verifyNotTree checkUnassignedReferences "declare -A arr; arr[x]=1; unset 'arr[x]'"
+prop_checkUnassignedReferences67 = verifyNotTree checkUnassignedReferences "f() { local -A arr=([x]=1); unset 'arr[x]' 'arr[$x]'; }"
+prop_checkUnassignedReferences68 = verifyNotTree checkUnassignedReferences "arr=(foo bar); unset 'arr[0]' 'arr[-1]' 'arr[@]' 'arr[0x1f]' 'arr[16#ff]' 'arr[$#-1]'"
+prop_checkUnassignedReferences69 = verifyNotTree checkUnassignedReferences "arr=(foo bar); unset 'arr[${x:-0}]' 'arr[$(date +x)]' 'arr[\"x\"]'"
+prop_checkUnassignedReferences70 = verifyNotTree checkUnassignedReferences "unset 'BASH_ALIASES[ll]'"
+prop_checkUnassignedReferences71 = verifyNotTree checkUnassignedReferences "unset x 'x' -v; unset -f 'arr[x]'"
 
 checkUnassignedReferences = checkUnassignedReferences' False
 checkUnassignedReferences' includeGlobals params t = warnings
   where
-    (readMap, writeMap) = execState (mapM tally $ variableFlow params) (Map.empty, Map.empty)
+    (readMap, writeMap) = execState (mapM tally $ variableFlow params ++ unsetIndexReferences) (Map.empty, Map.empty)
     defaultAssigned = Map.fromList $ map (\a -> (a, ())) $ filter (not . null) internalVariables
 
     tally (Assignment (_, _, name, _))  =
@@ -2751,6 +2762,30 @@ checkUnassignedReferences' includeGlobals params t = warnings
     tally (Reference (_, place, name)) =
         modify (\(read, written) -> (Map.insertWith (const id) name place read, written))
     tally _ = return ()
+
+    -- The index in unset 'arr[i]' is evaluated as arithmetic, but it's just part of a
+    -- string to the parser. As with arr[i]=.., assume this unless arr is associative.
+    unsetIndexReferences = execWriter $ doAnalysis findUnsetIndex t
+    findUnsetIndex cmd@(T_SimpleCommand _ _ (_:args))
+        | getCommandName cmd == Just "unset" && "f" `notElem` map snd (getAllFlags cmd) =
+            tell [ Reference (cmd, arg, name) | arg <- args, name <- getUnsetIndexVariables arg ]
+    findUnsetIndex _ = return ()
+
+    associativeArrays = "BASH_ALIASES" : "BASH_CMDS" : getAssociativeArrays t
+
+    getUnsetIndexVariables arg = fromMaybe [] $ do
+        (array, '[':rest) <- span isVariableChar <$> getLiteralStringExt fromGlob arg
+        guard $ array `notElem` associativeArrays
+        let index = takeWhile (/= ']') rest
+        -- Skip anything that's not simple arithmetic, like ${x:-0}, $(cmd) or "key"
+        guard . not $ any (`elem` "\"'`\\{[=") index || "$(" `isInfixOf` index
+        -- Keep # with its word so that the digits in 16#ff are not taken for a name
+        return . filter isVariableName . words $
+            map (\c -> if isVariableChar c || c == '#' then c else ' ') index
+
+    -- An unquoted arr[i] is parsed with [i] as a glob
+    fromGlob (T_Glob _ s) = return s
+    fromGlob _ = Nothing
 
     unassigned = Map.toList $ Map.difference (Map.difference readMap writeMap) defaultAssigned
     writtenVars = filter isVariableName $ Map.keys writeMap
