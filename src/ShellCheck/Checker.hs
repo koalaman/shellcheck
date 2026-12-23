@@ -192,6 +192,13 @@ prop_editorConfigNonMatchingSectionIgnored =
 
 prop_findsParseIssue = check "echo \"$12\"" == [1037]
 
+prop_findsMissingSpaceBeforeBracket = all ((== [1020, 1072, 1073]) . check) [
+    "[ \"$1\"] && [ \"$2\" = z ]",
+    "[ \"$1\"] > file"
+    ]
+prop_findsMissingOperandBeforeBracket =
+    check "[ \"$1\" = ]" == [1027, 1072, 1073]
+
 prop_kshCoprocessRead =
     null $ check "#!/bin/ksh\nprintf '%s\\n' data |&\nread -pr record\nprintf '%s\\n' \"$record\""
 
