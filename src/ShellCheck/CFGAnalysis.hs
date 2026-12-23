@@ -49,7 +49,8 @@ module ShellCheck.CFGAnalysis (
     analyzeControlFlow
     ,CFGParameters (..)
     ,CFGAnalysis (..)
-    ,ProgramState (..)
+    ,ProgramState (exitCodes, stateIsReachable)
+    ,lookupVariable
     ,VariableState (..)
     ,VariableValue (..)
     ,VariableProperties
@@ -112,28 +113,64 @@ data CFGAnalysis = CFGAnalysis {
 
 -- The program state we expose externally
 data ProgramState = ProgramState {
-    -- internalState :: InternalState, -- For debugging
-    variablesInScope :: M.Map String VariableState,
+    -- The states from each data flow that reached this point. They are merged per variable by
+    -- lookupVariable, because a merged map for every node takes O(nodes * variables) memory.
+    flowStates :: [FlowState],
     exitCodes :: S.Set Id,
     stateIsReachable :: Bool
-} deriving (Show, Eq, Generic, NFData)
+} deriving (Show)
 
-internalToExternal :: InternalState -> ProgramState
-internalToExternal s =
+-- A state, and the state of the dependencies it was computed from
+data FlowState = FlowState {
+    flowBase :: InternalState,
+    flowDiff :: InternalState
+} deriving (Show)
+
+-- Merge the states of one or more data flows. This is equivalent to patching each base with its
+-- diff and applying mergeState to the results, outside of any function.
+flowsToExternal :: [FlowState] -> ProgramState
+flowsToExternal flows =
     ProgramState {
-        -- Censor the literal value to avoid introducing dependencies on it. It's just for debugging.
-        variablesInScope = M.map censor flatVars,
-        -- internalState = s, -- For debugging
-        exitCodes = fromMaybe S.empty $ sExitCodes s,
-        stateIsReachable = fromMaybe True $ sIsReachable s
+        flowStates = merged,
+        exitCodes = snd $ foldl1 mergeExitCodes $ map getExitCodes merged,
+        stateIsReachable = any isReachable merged
     }
   where
+    isReachable flow = getFlowValue sIsReachable flow /= Just False
+    -- Subshells update the exit code without changing the version, so patchState and mergeState
+    -- can skip it. Do the same here.
+    getExitCodes (FlowState base diff) =
+        let state = patchState base diff in (sVersion state, fromMaybe S.empty $ sExitCodes state)
+    mergeExitCodes a@(versionA, codesA) (versionB, codesB) =
+        if versionA >= 0 && versionA == versionB
+        then a
+        else (-1, S.union codesA codesB)
+    -- Merging two unreachable states results in a blank one
+    merged =
+        case span (not . isReachable) flows of
+            (_:_:_, rest) -> FlowState newInternalState unreachableState : rest
+            _ -> flows
+
+-- Get a value from a flow's diff, or otherwise its base
+getFlowValue :: (InternalState -> Maybe a) -> FlowState -> Maybe a
+getFlowValue f (FlowState base diff) = f diff `mplus` f base
+
+-- Get the state of a variable, if anything is known about it
+lookupVariable :: String -> ProgramState -> Maybe VariableState
+lookupVariable name state =
+    censor <$> msum (map mergeScope [sPrefixValues, sLocalValues, sGlobalValues])
+  where
+    -- Censor the literal value to avoid introducing dependencies on it. It's just for debugging.
     censor s = s {
         variableValue = (variableValue s) {
             literalValue = Nothing
         }
     }
-    flatVars = M.unions $ map mapStorage [sPrefixValues s, sLocalValues s, sGlobalValues s]
+    mergeScope scope =
+        let values = map (getFlowValue (vmLookup name . scope)) $ flowStates state
+        in do
+            guard $ any isJust values
+            return $ foldl1 mergeVariableState $ map (fromMaybe unknownVariableState) values
 
 -- Conveniently get the state before a token id
 getIncomingState :: CFGAnalysis -> Id -> Maybe ProgramState
@@ -158,13 +195,13 @@ doesPostDominate analysis target base = fromMaybe False $ do
 -- See if any execution path results in the variable containing a state
 variableMayHaveState :: ProgramState -> String -> CFVariableProp -> Maybe Bool
 variableMayHaveState state var property = do
-    value <- M.lookup var $ variablesInScope state
+    value <- lookupVariable var state
     return $ any (S.member property) $ variableProperties value
 
 -- See if every execution path results in the variable containing a state
 variableMustHaveState :: ProgramState -> String -> CFVariableProp -> Maybe Bool
 variableMustHaveState state var property = do
-    value <- M.lookup var $ variablesInScope state
+    value <- lookupVariable var state
     return $ all (S.member property) $ variableProperties value
 
 -- See if any execution path declares the variable an integer (declare -i).
@@ -175,7 +212,7 @@ variableMustBeDeclaredReadonly state var = variableMustHaveState state var CFVPR
 
 -- See if any execution path suggests the variable may contain an integer value
 variableMayBeAssignedInteger state var = do
-    value <- M.lookup var $ variablesInScope state
+    value <- lookupVariable var state
     return $ (numericalStatus $ variableValue value) >= NumericalStatusMaybe
 
 getDataForNode analysis node = M.lookup node $ nodeToData analysis
@@ -431,6 +468,10 @@ data Ctx s = Ctx {
 
     -- The current functions/subshells stack
     cStack :: [StackEntry s],
+    -- Values already looked up on the stack, see lookupStackMemo
+    cStackVariables :: STRef s (M.Map String (VariableState, Scope)),
+    cStackGlobals :: STRef s (M.Map String VariableState),
+    cStackFunctions :: STRef s (M.Map String FunctionValue),
     -- The input graph
     cGraph :: CFGraph,
     -- An incrementing counter to version maps
@@ -539,7 +580,8 @@ mergeStates ctx def list =
 
 -- Merge two maps, key by key. If both maps have a key, the 'merger' is used.
 -- If only one has the key, the 'reader' is used to fetch a second, and the two are merged as above.
-mergeMaps :: (Ord k) => forall s.
+-- The result shares structure with the first map, since most entries tend to be the same.
+mergeMaps :: (Ord k, Eq v) => forall s.
     Ctx s ->
     (v -> v -> v) ->
     (Ctx s -> k -> ST s v) ->
@@ -550,24 +592,28 @@ mergeMaps ctx merger reader a b =
     if vmIsQuickEqual a b
     then return a
     else do
-        new <- M.fromDistinctAscList <$> reverse <$> f [] (M.toAscList $ mapStorage a) (M.toAscList $ mapStorage b)
-        vmFromMap ctx new
+        changes <- f [] (M.toAscList $ mapStorage a) (M.toAscList $ mapStorage b)
+        return $ if null changes then a else foldl' (\m (k, v) -> vmInsert k v m) a changes
   where
+    -- Collect the entries that differ from the first map
     f l [] [] = return l
-    f l [] b = f l b []
+    f l [] ((k,v):rest2) = do
+        other <- reader ctx k
+        f ((k, merger other v):l) [] rest2
     f l ((k,v):rest1) [] = do
         other <- reader ctx k
-        f ((k, merger v other):l) rest1 []
+        f (update k v (merger v other) l) rest1 []
     f l l1@((k1, v1):rest1) l2@((k2, v2):rest2) =
         case k1 `compare` k2 of
             EQ ->
-                f ((k1, merger v1 v2):l) rest1 rest2
+                f (update k1 v1 (merger v1 v2) l) rest1 rest2
             LT -> do
                 nv2 <- reader ctx k1
-                f ((k1, merger v1 nv2):l) rest1 l2
+                f (update k1 v1 (merger v1 nv2) l) rest1 l2
             GT -> do
                 nv1 <- reader ctx k2
                 f ((k2, merger nv1 v2):l) l1 rest2
+    update k old new l = if old == new then l else (k, new):l
 
 -- Merge two Maybes, like mergeMaps for a single element
 mergeMaybes ctx merger reader a b =
@@ -580,11 +626,6 @@ mergeMaybes ctx merger reader a b =
     single val = do
         result <- merger val <$> reader ctx
         return $ Just result
-
-vmFromMap ctx map = return $ VersionedMap {
-    mapVersion = -1,
-    mapStorage = map
-}
 
 -- Give a VersionedMap a version if it does not already have one.
 versionMap ctx map =
@@ -718,7 +759,7 @@ updatePrefixValue ctx name val = do
 
 -- Look up a variable value, and also return its scope
 readVariableWithScope :: forall s. Ctx s -> String -> ST s (VariableState, Scope)
-readVariableWithScope ctx name = lookupStack get dep def ctx name
+readVariableWithScope ctx name = lookupStackMemo cStackVariables get dep def ctx name
   where
     def = (unknownVariableState, GlobalScope)
     get = getVariableWithScope
@@ -753,7 +794,7 @@ undefineVariable ctx name =
 readVariable ctx name = fst <$> readVariableWithScope ctx name
 readVariableProperties ctx name = fst <$> readVariablePropertiesWithScope ctx name
 
-readGlobal ctx name = lookupStack get dep def ctx name
+readGlobal ctx name = lookupStackMemo cStackGlobals get dep def ctx name
   where
     def = unknownVariableState -- could come from the environment
     get s name = vmLookup name $ sGlobalValues s
@@ -787,7 +828,7 @@ readLocalProperties ctx name = fst <$> lookupStackUntilFunction get dep def ctx 
     get s name = (with LocalScope $ vmLookup name $ sLocalValues s) `mplus` (with PrefixScope $ vmLookup name $ sPrefixValues s)
     dep k (val, scope) = DepProperties scope k val
 
-readFunction ctx name = lookupStack get dep def ctx name
+readFunction ctx name = lookupStackMemo cStackFunctions get dep def ctx name
   where
     def = unknownFunctionValue
     get s name = vmLookup name $ sFunctionTargets s
@@ -836,6 +877,27 @@ lookupStack' functionOnly get dep def ctx key = do
 
 lookupStack = lookupStack' False
 lookupStackUntilFunction = lookupStack' True
+
+-- Like lookupStack, but remember what was found on the stack. The states on the stack don't change
+-- while a context is in use, and dependencies are only ever added, so looking up a key again
+-- would find the same value and add the same dependencies.
+lookupStackMemo :: forall s k v. (Ord k) =>
+    (Ctx s -> STRef s (M.Map k v))
+    -> (InternalState -> k -> Maybe v)
+    -> (k -> v -> StateDependency)
+    -> v
+    -> Ctx s
+    -> k
+    -> ST s v
+lookupStackMemo memo get dep def ctx key = do
+    top <- readSTRef $ cInput ctx
+    known <- readSTRef $ memo ctx
+    case get top key `mplus` M.lookup key known of
+        Just v -> return v
+        Nothing -> do
+            v <- lookupStack get dep def ctx key
+            modifySTRef' (memo ctx) $ M.insert key v
+            return v
 
 -- Like lookupStack but without adding dependencies
 peekStack get def ctx key = do
@@ -888,7 +950,13 @@ newCtx g = do
     cache <- newSTRef M.empty
     enableCache <- newSTRef True
     invocations <- newSTRef M.empty
+    stackVariables <- newSTRef M.empty
+    stackGlobals <- newSTRef M.empty
+    stackFunctions <- newSTRef M.empty
     return $ Ctx {
+        cStackVariables = stackVariables,
+        cStackGlobals = stackGlobals,
+        cStackFunctions = stackFunctions,
         cCounter = c,
         cInput = input,
         cOutput = output,
@@ -926,7 +994,13 @@ withNewStackFrame ctx node isCall f = do
     newInput <- newSTRef newInternalState
     newOutput <- newSTRef newInternalState
     newNode <- newSTRef node
+    stackVariables <- newSTRef M.empty
+    stackGlobals <- newSTRef M.empty
+    stackFunctions <- newSTRef M.empty
     let newCtx = ctx {
+        cStackVariables = stackVariables,
+        cStackGlobals = stackGlobals,
+        cStackFunctions = stackFunctions,
         cInput = newInput,
         cOutput = newOutput,
         cNode = newNode,
@@ -1196,11 +1270,15 @@ computeValue ctx part =
             _ | all (CFVPInteger `S.member`) $ variableProperties state -> unknownIntegerValue
             _ -> variableValue state
 
+-- Don't track long literals. They're compared whenever states are, and x=$x$x grows exponentially.
+limitLiteral :: String -> Maybe String
+limitLiteral str = if null (drop 256 str) then Just str else Nothing
+
 -- Append two VariableValues as if with z="$x$y"
 appendVariableValue :: VariableValue -> VariableValue -> VariableValue
 appendVariableValue a b =
     unknownVariableValue {
-        literalValue = liftM2 (++) (literalValue a) (literalValue b),
+        literalValue = limitLiteral =<< liftM2 (++) (literalValue a) (literalValue b),
         spaceStatus = appendSpaceStatus (spaceStatus a) (spaceStatus b),
         numericalStatus = appendNumericalStatus (numericalStatus a) (numericalStatus b)
     }
@@ -1228,7 +1306,7 @@ unknownIntegerValue = unknownVariableValue {
 }
 
 literalToVariableValue str = unknownVariableValue {
-    literalValue = Just str,
+    literalValue = limitLiteral str,
     spaceStatus = literalToSpaceStatus str,
     numericalStatus = literalToNumericalStatus str
 }
@@ -1370,16 +1448,14 @@ analyzeControlFlow params t =
         -- Now round up all the states from all data flows
         -- (FIXME: this excludes functions that were defined in straggling functions)
         invocations <- readSTRef $ cInvocations ctx
-        invokedStates <- flattenByNode ctx $ groupByNode $ M.map addDeps invocations
+        let invokedStates = M.map flattenFlows $ groupByNode $ M.map addDeps invocations
 
         -- Fill in the map with unreachable states for anything we didn't get to
-        let baseStates = M.fromDistinctAscList $ map (\c -> (c, (unreachableState, unreachableState))) $ uncurry enumFromTo $ nodeRange $ cfGraph cfg
-        let allStates = M.union invokedStates baseStates
+        let unreachable = flowsToExternal [FlowState newInternalState unreachableState]
+        let baseStates = M.fromDistinctAscList $ map (\c -> (c, (unreachable, unreachable))) $ uncurry enumFromTo $ nodeRange $ cfGraph cfg
+        let nodeToData = M.union invokedStates baseStates
 
-        -- Convert to external states
-        let nodeToData = M.map (\(a,b) -> (internalToExternal a, internalToExternal b)) allStates
-
-        return $ nodeToData `deepseq` CFGAnalysis {
+        return $ CFGAnalysis {
             graph = cfGraph cfg,
             tokenToRange = cfIdToRange cfg,
             tokenToNodes = cfIdToNodes cfg,
@@ -1389,27 +1465,14 @@ analyzeControlFlow params t =
 
 
     -- Include the dependencies in the state of each function, e.g. if it depends on `x=foo` then add that.
-    addDeps :: (S.Set StateDependency, M.Map Node (InternalState, InternalState)) -> M.Map Node (InternalState, InternalState)
-    addDeps (deps, m) = let base = depsToState deps in M.map (\(a,b) -> (base `patchState` a, base `patchState` b)) m
+    addDeps :: (S.Set StateDependency, M.Map Node (InternalState, InternalState)) -> M.Map Node (FlowState, FlowState)
+    addDeps (deps, m) = let base = depsToState deps in M.map (\(a,b) -> (FlowState base a, FlowState base b)) m
 
     -- Collect all the states that each node has resulted in.
     groupByNode :: forall k v. M.Map k (M.Map Node v) -> M.Map Node [v]
     groupByNode pathMap = M.fromListWith (++) $ map (\(k,v) -> (k,[v])) $ concatMap M.toList $ M.elems pathMap
 
-    -- Merge all the pre/post states for each node. This would have been a foldM if Map had one.
-    flattenByNode ctx m = M.fromDistinctAscList <$> (mapM (mergePair ctx) $ M.toList m)
-
-    mergeAllStates ctx pairs =
-        let
-            (pres, posts) = unzip pairs
-        in do
-            pre <- mergeStates ctx (error $ pleaseReport "Null node states") pres
-            post <- mergeStates ctx (error $ pleaseReport "Null node states") posts
-            return (pre, post)
-
-    mergePair ctx (node, list) = do
-        merged <- mergeAllStates ctx list
-        return (node, merged)
+    flattenFlows pairs = let (pres, posts) = unzip pairs in (flowsToExternal pres, flowsToExternal posts)
 
     -- Get the all the functions defined in an InternalState
     getFunctionTargets :: InternalState -> M.Map Node FunctionDefinition
