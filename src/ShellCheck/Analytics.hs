@@ -1341,7 +1341,7 @@ checkNumberComparisons params (TC_Binary id typ op lhs rhs) = do
                 in fromMaybe False $ do
                     cfga <- cfgAnalysis params
                     state <- CF.getIncomingState cfga id
-                    value <- Map.lookup var $ CF.variablesInScope state
+                    value <- CF.lookupVariable var state
                     return $ CF.numericalStatus (CF.variableValue value) >= CF.NumericalStatusMaybe
             _ ->
                 case oversimplify t of
@@ -2323,7 +2323,7 @@ checkSpacefulnessCfg' dirtyPass params token@(T_DollarBraced id _ list) =
     isClean = fromMaybe False $ do
         cfga <- cfgAnalysis params
         state <- CF.getIncomingState cfga id
-        value <- Map.lookup name $ CF.variablesInScope state
+        value <- CF.lookupVariable name state
         return $ isCleanState value
 
     isCleanState state =
@@ -5397,6 +5397,8 @@ prop_checkOverwrittenExitCode13 = verifyNot checkOverwrittenExitCode "read -r x;
 prop_checkOverwrittenExitCode14 = verifyNot checkOverwrittenExitCode "x; echo $! > pid; [ $? -eq 0 ]"
 prop_checkOverwrittenExitCode15 = verifyNot checkOverwrittenExitCode "x; printf \"%s\" \"$passwd\" >> /etc/passwd; [ $? -gt 0 ]"
 prop_checkOverwrittenExitCode16 = verifyNot checkOverwrittenExitCode "x & echo $! > /var/something/pid; [ $? -eq 0 ] || ..."
+prop_checkOverwrittenExitCode17 = verifyNot checkOverwrittenExitCode "x=1; echo; while foo $?; do x=2; bar; done"
+prop_checkOverwrittenExitCode18 = verify checkOverwrittenExitCode "echo; foo $?"
 checkOverwrittenExitCode params t =
     case t of
         T_DollarBraced id _ val | getLiteralString val == Just "?" -> check id

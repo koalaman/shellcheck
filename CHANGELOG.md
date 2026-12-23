@@ -2,6 +2,7 @@
 ### Added
 
 ### Changed
+- Dataflow analysis is much faster and uses less memory on large scripts
 
 ### Fixed
 
