@@ -4,6 +4,7 @@
 ### Changed
 
 ### Fixed
+- SC2082/SC2298/SC2320: No longer trigger on `$$` with a modifier, e.g. `${$-1}`
 
 ### Added
 

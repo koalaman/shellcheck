@@ -1241,9 +1241,19 @@ readSpacePart = do
 
 readDollarBracedWord = do
     start <- startSpan
+    pid <- option [] (count 1 readDollarBracedPid)
     list <- many readDollarBracedPart
     id <- endSpan start
-    return $ T_NormalWord id list
+    return $ T_NormalWord id (pid ++ list)
+
+-- Read the $ in e.g. ${$-1} and ${$#1}, which modify $$ and don't refer to $- or $#
+readDollarBracedPid = do
+    start <- startSpan
+    try $ do
+        char '$'
+        lookAhead $ (oneOf "-?#" >> noneOf "}") <|> (char '@' >> letter >> char '}')
+    id <- endSpan start
+    return $ T_Literal id "$"
 
 readDollarBracedPart = readSingleQuoted <|> readDoubleQuoted <|>
                        readParamSubSpecialChar <|> readExtglob <|> readNormalDollar <|>
@@ -1763,6 +1773,8 @@ prop_readDollarBraced1 = isOk readDollarBraced "${foo//bar/baz}"
 prop_readDollarBraced2 = isOk readDollarBraced "${foo/'{cow}'}"
 prop_readDollarBraced3 = isOk readDollarBraced "${foo%%$(echo cow\\})}"
 prop_readDollarBraced4 = isOk readDollarBraced "${foo#\\}}"
+prop_readDollarBraced5 = isOk readDollarBraced "${$-$(echo foo)}"
+prop_readDollarBraced6 = isOk readDollarBraced "${$#\\}}"
 readDollarBraced = called "parameter expansion" $ do
     start <- startSpan
     try (string "${")

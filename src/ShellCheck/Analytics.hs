@@ -1875,6 +1875,12 @@ prop_checkBadParameterSubstitution8 = verify checkBadParameterSubstitution "${$(
 prop_checkBadParameterSubstitution9 = verifyNot checkBadParameterSubstitution "$# ${#} $! ${!} ${!#} ${#!}"
 prop_checkBadParameterSubstitution10 = verify checkBadParameterSubstitution "${'foo'}"
 prop_checkBadParameterSubstitution11 = verify checkBadParameterSubstitution "${${x%.*}##*/}"
+prop_checkBadParameterSubstitution12 = verifyNot checkBadParameterSubstitution "${$-1} ${$?1} ${$+1} ${$=1}"
+prop_checkBadParameterSubstitution13 = verifyNot checkBadParameterSubstitution "${$:-1} ${$:?1} ${$:+1} ${$:=1}"
+prop_checkBadParameterSubstitution14 = verifyNot checkBadParameterSubstitution "${$#1} ${$##1} ${$%1} ${$%%1}"
+prop_checkBadParameterSubstitution15 = verifyNot checkBadParameterSubstitution "${$@k}"
+prop_checkBadParameterSubstitution16 = verify checkBadParameterSubstitution "${$@:1}"
+prop_checkBadParameterSubstitution17 = verify checkBadParameterSubstitution "${$?}"
 
 checkBadParameterSubstitution _ t =
     case t of
@@ -5397,6 +5403,7 @@ prop_checkOverwrittenExitCode13 = verifyNot checkOverwrittenExitCode "read -r x;
 prop_checkOverwrittenExitCode14 = verifyNot checkOverwrittenExitCode "x; echo $! > pid; [ $? -eq 0 ]"
 prop_checkOverwrittenExitCode15 = verifyNot checkOverwrittenExitCode "x; printf \"%s\" \"$passwd\" >> /etc/passwd; [ $? -gt 0 ]"
 prop_checkOverwrittenExitCode16 = verifyNot checkOverwrittenExitCode "x & echo $! > /var/something/pid; [ $? -eq 0 ] || ..."
+prop_checkOverwrittenExitCode17 = verifyNot checkOverwrittenExitCode "echo foo; echo \"${$?bar}\""
 checkOverwrittenExitCode params t =
     case t of
         T_DollarBraced id _ val | getLiteralString val == Just "?" -> check id
