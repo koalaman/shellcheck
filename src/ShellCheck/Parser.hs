@@ -36,7 +36,7 @@ import Control.Monad.Identity
 import Control.Monad.Trans
 import Data.Char
 import Data.Functor
-import Data.List (isPrefixOf, isInfixOf, isSuffixOf, partition, sortBy, intercalate, nub, find)
+import Data.List (isPrefixOf, isInfixOf, isSuffixOf, partition, sortBy, intercalate, nub, find, (\\))
 import Data.Maybe
 import Data.Monoid
 import GHC.Exts (sortWith)
@@ -556,10 +556,22 @@ readConditionContents single =
         return '-'
 
     readCondWord = do
-        notFollowedBy2 (try (spacing >> string "]"))
+        notFollowedBy2 $ do
+            spacing
+            lookAhead $ string "]"
+            isOperand <- lookAhead $ do
+                -- Skipping characters is enough here, and parsing the word twice would be slow
+                -- when nested. It misses words with a quoted space or $(..), like ]"a b".
+                word <- many1 $ noneOf " \t\r\n;&|<>()`"
+                next <- isBeforeOperator
+                -- A ]] on its own always ends a [[ ]]
+                return $ next && (single || word /= "]]")
+            guard $ not isOperand
+            string "]"
         x <- readNormalWord
         pos <- getPosition
-        when (notArrayIndex x && endedWith "]" x && not (x `containsLiteral` "[")) $ do
+        isOperand <- isBeforeOperator
+        when (notArrayIndex x && endedWith "]" x && not (x `containsLiteral` "[") && not isOperand) $ do
             parseProblemAt pos ErrorC 1020 $
                 "You need a space before the " ++ (if single then "]" else "]]") ++ "."
             fail "Missing space before ]"
@@ -576,6 +588,17 @@ readConditionContents single =
             notArrayIndex (T_NormalWord id s@(_:T_Literal _ t:_)) = t /= "["
             notArrayIndex _ = True
             containsLiteral x s = s `isInfixOf` onlyLiteralString x
+            -- A word that starts or ends with ] is an operand and not the end of the test
+            -- if a comparison or the real ] comes next, as in [ z] = "$1" ] or [ "$1" = ]z ],
+            -- or the \) or ')' that closes a group in [ ]. Not for the plain ) in [[ ]], which
+            -- could end a subshell after a missing space instead, as in ( [[ $1 = z]] ).
+            -- Not for -eq and the like, which need numbers, or < and >, which may redirect.
+            -- This never fails, since Parsec would then drop the "Missing space" message.
+            isBeforeOperator = lookAhead $ do
+                spacing
+                option False $ True <$ choice (map (try . string) $ "]" : closingParens ++ operandOps)
+            closingParens = if single then ["\\)", "')'", "\")\""] else []
+            operandOps = binaryTestOps \\ (arithmeticBinaryTestOps ++ ["<", ">", "<=", ">="])
 
     readCondAndOp = readAndOrOp TC_And "&&" False <|> readAndOrOp TC_And "-a" True
 
@@ -962,6 +985,33 @@ prop_readCondition34 = isWarning readCondition "[ !x = $x ]"
 prop_readCondition35 = isWarning readCondition "[ \\!x = $x ]"
 prop_readCondition36 = isWarning readCondition "[ '!'x = $x ]"
 prop_readCondition37 = isOk readCondition "[ '!' x = $x ]"
+prop_readCondition44 = isOk readCondition "[ z] = \"$1\" ]"
+prop_readCondition45 = isOk readCondition "[ ]z = \"$1\" ]"
+prop_readCondition46 = isOk readCondition "[[ ]z != $1 && z] == $1 ]]"
+prop_readCondition47 = isOk readCondition "[ ] = \"$1\" ]"
+prop_readCondition48 = isOk readCondition "[ \"$1\" = z] ]"
+prop_readCondition49 = isOk readCondition "[ \"$1\" = ]z ]"
+prop_readCondition50 = isOk readCondition "[[ $1 = ] ]]"
+prop_readCondition51 = isOk readCondition "[ ! ]z = \"$1\" -a z] \\> \"$1\" ]"
+prop_readCondition52 = isNotOk readCondition "[ \"$1\"]"
+prop_readCondition53 = isNotOk readCondition "[ \"$1\" = z]"
+prop_readCondition54 = isNotOk readCondition "[ \"$1\"] -eq 1 ]"
+prop_readCondition55 = isNotOk readCondition "[[ $1 = ]] ]]"
+prop_readCondition56 = isOk readCondition "[[ ]]z = $1 || $1 = z]] ]]"
+prop_readCondition57 = isOk readCondition "[ '(' -f ]z ')' ]"
+prop_readCondition58 = isOk readCondition "[ \\( -f z] \\) -a \\( \"$1\" = ]z \")\" ]"
+prop_readCondition59 = isOk readCondition "[ \\( \\( ] = \"$1\" -o \"$1\" = ] \\) \\) ]"
+prop_readCondition60 = isNotOk readCondition "[ \\( \"$1\" = z] ]"
+prop_readCondition61 = isNotOk readCondition "[ \\( \"$1\" = z] -a x \\) ]"
+prop_readCondition62 = isNotOk readCondition "[[ $1 = z]] )"
+prop_readConditionMissingSpaceMessage =
+    "Missing space before ]" `isInfixOf` rendered
+  where
+    rendered = case res of
+        Left err -> getStringFromParsec $ errorMessages err
+        Right _ -> ""
+    (res, _) = runIdentity $
+        runParser testEnvironment readCondition "-" "[ \"$1\"] && [ \"$2\" ]"
 
 readCondition = called "test expression" $ do
     opos <- getPosition
