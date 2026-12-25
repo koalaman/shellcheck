@@ -246,6 +246,11 @@ prop_checkBashisms148 = verify checkBashisms "[ -N file ]" -- SC3064
 prop_checkBashisms149 = verify checkBashisms "[ -G file ]" -- SC3066
 prop_checkBashisms150 = verify checkBashisms "[ -O file ]" -- SC3067
 prop_checkBashisms151 = verifyNot checkBashisms "#!/bin/busybox sh\npwd | tee >(gzip > log.gz)" -- SC3001
+prop_checkBashisms152 = verify checkBashisms "#!/bin/sh\necho \"${x@Q}\"" -- SC3068
+prop_checkBashisms153 = verify checkBashisms "#!/bin/dash\necho \"${@@Q}\"" -- SC3068
+prop_checkBashisms154 = verify checkBashisms "#!/bin/busybox sh\necho \"${x@U}\"" -- SC3068
+prop_checkBashisms155 = verify checkBashisms "#!/bin/sh\necho \"${x@$y}\"" -- SC3068
+prop_checkBashisms156 = verifyNot checkBashisms "#!/bin/sh\necho \"${x%@*}\" \"${x##*@}\" \"${x:-a@b}\" \"${@}\" \"${@:-x@y}\" \"${x@}\""
 checkBashisms = ForShell [Sh, Dash, BusyboxSh] $ \t -> do
     params <- ask
     kludge params t
@@ -493,7 +498,8 @@ checkBashisms = ForShell [Sh, Dash, BusyboxSh] $ \t -> do
         (re $ "^[" ++ varChars ++ "]+\\[.*\\]$", 3054, "array references are"),
         (re $ "^![" ++ varChars ++ "]+\\[[*@]]$", 3055, "array key expansion is"),
         (re $ "^![" ++ varChars ++ "]+[*@]$", 3056, "name matching prefixes are"),
-        (re $ "^[" ++ varChars ++ "*@]+(\\[.*\\])?[,^]", 3059, "case modification is")
+        (re $ "^[" ++ varChars ++ "*@]+(\\[.*\\])?[,^]", 3059, "case modification is"),
+        (re $ "^[" ++ varChars ++ "*@]+(\\[.*\\])?@.", 3068, "parameter transformation is")
         ]
     simpleExpansions = let re = mkRegex in [
         (re $ "^[" ++ varChars ++ "*@]+:[^-=?+]", 3057, "string indexing is"),
