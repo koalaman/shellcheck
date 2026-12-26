@@ -1267,20 +1267,29 @@ tokenToParts t =
 -- Like & but well defined when the node already exists
 safeUpdate ctx@(_,node,_,_) graph = ctx & (delNode node graph)
 
+prop_testInlineSubshells =
+    let
+        s = CFStructuralNode
+        -- Two subshells in a row, as in "$(foo)$(bar)"
+        before = mkGraph
+            [(0,s), (1,s), (2,s), (3,CFExecuteSubshell "" 1 2), (4,s), (5,s), (6,CFExecuteSubshell "" 4 5), (7,s)]
+            [(0,3,CFEFlow), (1,2,CFEFlow), (3,6,CFEFlow), (4,5,CFEFlow), (6,7,CFEFlow)]
+        after = [(0,3,CFEFlow), (1,2,CFEFlow), (2,6,CFEFlow), (3,1,CFEFlow), (4,5,CFEFlow), (5,7,CFEFlow), (6,4,CFEFlow)]
+    in after == sort (labEdges $ inlineSubshells before)
+
 -- Change all subshell invocations to instead link directly to their contents.
 -- This is used for producing dominator trees.
 inlineSubshells :: CFGraph -> CFGraph
 inlineSubshells graph = relinkedGraph
   where
-    subshells = ufold find [] graph
-    find (incoming, node, label, outgoing) acc =
-        case label of
-            CFExecuteSubshell _ start end -> (node, label, start, end, incoming, outgoing):acc
-            _ -> acc
+    subshells = [(node, start, end) | (node, CFExecuteSubshell _ start end) <- labNodes graph]
 
     relinkedGraph = foldl' relink graph subshells
-    relink graph (node, label, start, end, incoming, outgoing) =
+    relink graph (node, start, end) =
         let
+            -- Get the edges from the graph so far, since relinking a subshell
+            -- changes the edges of any subshell directly before or after it.
+            (incoming, _, label, outgoing) = context graph node
             -- Link CFExecuteSubshell to the CFEntryPoint
             subshellToStart = (incoming, node, label, [(CFEFlow, start)])
             -- Link the subshell exit to the

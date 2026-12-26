@@ -4,6 +4,8 @@
 ### Changed
 
 ### Fixed
+- SC2218/SC2319: Code before a command substitution or other subshell is now
+  analyzed correctly
 
 ### Added
 
