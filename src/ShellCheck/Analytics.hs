@@ -3473,6 +3473,19 @@ prop_checkUncheckedCd6 = verifyNotTree checkUncheckedCdPushdPopd "cd .."
 prop_checkUncheckedCd7 = verifyNotTree checkUncheckedCdPushdPopd "#!/bin/bash -e\ncd foo\nrm bar"
 prop_checkUncheckedCd8 = verifyNotTree checkUncheckedCdPushdPopd "set -o errexit; cd foo; rm bar"
 prop_checkUncheckedCd9 = verifyTree checkUncheckedCdPushdPopd "builtin cd ~/src; rm -r foo"
+prop_checkUncheckedCd10 = verifyTreeFix checkUncheckedCdPushdPopd
+    "#!/bin/sh\ncd foo\nset -e\ncd bar"
+    "#!/bin/sh\ncd foo || exit\nset -e\ncd bar"
+prop_checkUncheckedCd11 = verifyTree checkUncheckedCdPushdPopd "cd foo; set -o errexit"
+prop_checkUncheckedCd12 = verifyNotTree checkUncheckedCdPushdPopd "f() { cd foo; echo ok; }; set -e; f"
+prop_checkUncheckedCd13 = verifyNotTree checkUncheckedCdPushdPopd "cd foo; if [ \"$?\" -ne 0 ]; then exit 42; fi; set -e"
+prop_checkUncheckedCd14 = verifyNotTree checkUncheckedCdPushdPopd "cd foo; rc=$?; [ \"$rc\" -eq 0 ] || exit 42; set -e"
+prop_checkUncheckedCd15 = verifyNotTree checkUncheckedCdPushdPopd "trap 'exit 42' ERR; cd foo; set -e"
+prop_checkUncheckedCd16 = verifyNotTree checkUncheckedCdPushdPopd "flags=-e; set \"$flags\"; cd foo; set -e"
+prop_checkUncheckedCd17 = verifyTree checkUncheckedCdPushdPopd "set -- \"$@\"; trap cleanup EXIT; cd foo; echo ok; set -e"
+prop_checkUncheckedCd18 = verifyTree checkUncheckedCdPushdPopd "cd foo; if true; then echo $?; fi; set -e"
+prop_checkUncheckedCd19 = verifyNotTree checkUncheckedCdPushdPopd "if true; then trap 'exit 42' ERR; fi; cd foo; set -e"
+prop_checkUncheckedCd20 = verifyNotTree checkUncheckedCdPushdPopd "cd foo; rc=${PIPESTATUS[0]}; set -e"
 prop_checkUncheckedPushd1 = verifyTree checkUncheckedCdPushdPopd "pushd ~/src; rm -r foo"
 prop_checkUncheckedPushd2 = verifyNotTree checkUncheckedCdPushdPopd "pushd ~/src || exit; rm -r foo"
 prop_checkUncheckedPushd3 = verifyNotTree checkUncheckedCdPushdPopd "set -e; pushd ~/src; rm -r foo"
@@ -3504,11 +3517,36 @@ prop_checkUncheckedCdInFunction6 = verifyTree checkUncheckedCdPushdPopd "foo() {
 prop_checkUncheckedCdInFunction7 = verifyNotTree checkUncheckedCdPushdPopd "foo() { cd /abc; return $?; }"
 prop_checkUncheckedCdInFunction8 = verifyNotTree checkUncheckedCdPushdPopd "foo() { cd /abc; exit $?; }"
 
-checkUncheckedCdPushdPopd params root =
-    if hasErrexit params then
-        []
-    else execWriter $ doAnalysis checkElement root
+checkUncheckedCdPushdPopd params root
+    | hasErrexit params = execWriter $ checkPrefix root
+    | otherwise = execWriter $ doAnalysis checkElement root
   where
+    -- Only follow a straight-line prefix. A compound command may change
+    -- error handling, and a function body may run after errexit is enabled.
+    checkPrefix (T_Annotation _ _ t) = checkPrefix t
+    checkPrefix (T_Script sid shebang commands)
+        | not (containsErrexit (T_Script sid shebang [])) = checkCommands commands
+    checkPrefix _ = return ()
+
+    checkCommands (T_Annotation _ _ t : rest) = checkCommands (t : rest)
+    checkCommands (T_Pipeline _ [] [T_Redirecting _ _ cmd] : rest@(next:_))
+        | T_SimpleCommand _ _ args <- cmd
+        , not (containsErrexit cmd || mayHandleFailure (getName cmd) args) = do
+            unless (readsStatus next) $ checkElement cmd
+            checkCommands rest
+    checkCommands _ = return ()
+
+    mayHandleFailure "trap" args = any ((== Just "ERR") . getLiteralString) (drop 2 args)
+    mayHandleFailure "set" args = any (not . isLiteral) $ takeWhile ((/= Just "--") . getLiteralString) args
+    mayHandleFailure _ _ = False
+
+    -- An inserted exit would bypass an explicit check of the previous status.
+    readsStatus (T_Pipeline _ _ (t:_)) = readsStatus t
+    readsStatus (T_Redirecting _ _ (T_IfExpression _ (((t:_),_):_) _)) = readsStatus t
+    readsStatus t = isNothing $ doAnalysis (guard . not . isStatus) t
+    isStatus (T_DollarBraced _ _ arg) = getBracedReference (concat $ oversimplify arg) `elem` ["?", "PIPESTATUS"]
+    isStatus _ = False
+
     checkElement t@T_SimpleCommand {}
         | name `elem` ["cd", "pushd", "popd"]
             && not (isSafeDir t)
