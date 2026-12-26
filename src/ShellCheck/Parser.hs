@@ -740,6 +740,11 @@ prop_a20 = isOk readArithmeticContents "a ? b ? c : d : e"
 prop_a21 = isOk readArithmeticContents "a ? b : c ? d : e"
 prop_a22 = isOk readArithmeticContents "!!a"
 prop_a23 = isOk readArithmeticContents "~0"
+prop_a24 = isOk readArithmeticContents "a ? b = 1 : 0"
+prop_a25 = isOk readArithmeticContents "a < 2\n? b = 1\n: 0"
+prop_a26 = isOk readArithmeticContents "a ? b ? c += 1 : d : e"
+prop_a27 = isOk readArithmeticContents "a ? (b = 1) : (c = 2)"
+prop_a28 = isNotOk readArithmeticContents "a ? 0 : b = 1"
 readArithmeticContents :: Monad m => SCParser m Token
 readArithmeticContents =
     readSequence
@@ -854,10 +859,12 @@ readArithmeticContents =
             start <- startSpan
             string "?"
             spacing
-            y <- readTrinary
+            y <- readAssignment
             string ":"
             spacing
             z <- readTrinary
+            -- The whole conditional can't be the target of an assignment.
+            notFollowedBy2 readAssignmentOp
             id <- endSpan start
             return $ TA_Trinary id x y z
          <|>
