@@ -1256,6 +1256,20 @@ prop_checkNumberComparisons22 = verify checkNumberComparisons "x=10; [[ $x > $z 
 prop_checkNumberComparisons23 = verify checkNumberComparisons "x=0; if [[ -n $def ]]; then x=$def; fi; while [ $x > $z ]; do lol; done"
 prop_checkNumberComparisons24 = verify checkNumberComparisons "x=$RANDOM; [ $x > $z ]"
 prop_checkNumberComparisons25 = verify checkNumberComparisons "[[ $((n++)) > $x ]]"
+prop_checkNumberComparisons26 = verifyNot checkNumberComparisons "[[ 0x1 -le 0x2 ]]"
+prop_checkNumberComparisons27 = verifyNot checkNumberComparisons "[[ -0X1aF -lt 1 ]]"
+prop_checkNumberComparisons28 = verifyNot checkNumberComparisons "[[ 13#13 -eq 16 ]]"
+prop_checkNumberComparisons29 = verifyNot checkNumberComparisons "[[ 16#fF -eq 255 ]]"
+prop_checkNumberComparisons30 = verifyNot checkNumberComparisons "[[ 64#@_ -eq 4031 ]]"
+prop_checkNumberComparisons31 = verifyNot checkNumberComparisons "#!/bin/ksh\n[[ 0x1 -le 13#13 ]]"
+prop_checkNumberComparisons32 = verify checkNumberComparisons "[ 0x1 -le 0x2 ]"
+prop_checkNumberComparisons33 = verify checkNumberComparisons "[ 13#13 -eq 16 ]"
+prop_checkNumberComparisons34 = verify checkNumberComparisons "#!/bin/busybox sh\n[[ 0x1 -le 0x2 ]]"
+prop_checkNumberComparisons35 = verify checkNumberComparisons "[[ 0xg -eq 0 ]]"
+prop_checkNumberComparisons36 = verify checkNumberComparisons "[[ 10# -eq 0 ]]"
+prop_checkNumberComparisons37 = verify checkNumberComparisons "[[ 2#2 -eq 2 ]]"
+prop_checkNumberComparisons38 = verify checkNumberComparisons "[[ 37#B -eq 37 ]]"
+prop_checkNumberComparisons39 = verify checkNumberComparisons "[[ 65#0 -eq 0 ]]"
 
 checkNumberComparisons params (TC_Binary id typ op lhs rhs) = do
     if isNum lhs || isNum rhs
@@ -1316,7 +1330,8 @@ checkNumberComparisons params (TC_Binary id typ op lhs rhs) = do
                     --   The string is not a variable name
                     --   Any part of it is quoted
                     --   It's not a recognized variable name
-                    when (not isVar || any isQuotes (getWordParts t) || asString `notElem` assignedVariables) $
+                    -- unless it's a valid non-decimal integer constant.
+                    when (not (shellType params `elem` [Bash, Ksh] && isNonDecimalInt t) && (not isVar || any isQuotes (getWordParts t) || asString `notElem` assignedVariables)) $
                         warn (getId t) 2309 $
                             op ++ " treats this as " ++ kind ++ ". " ++
                             "Use " ++ seqv op ++ " to compare as string (or expand explicitly with " ++ fix ++ ")."
@@ -1330,6 +1345,23 @@ checkNumberComparisons params (TC_Binary id typ op lhs rhs) = do
 
       isNonNum t = not . all numChar $ onlyLiteralString t
       numChar x = isDigit x || x `elem` "+-. "
+
+      -- Hex and base#n constants, which [[ ]] accepts but [ ] does not
+      isNonDecimalInt t = fromMaybe False $ do
+        str <- getLiteralString t
+        return $ case dropSign str of
+            '0':x:digits | x `elem` "xX" -> isInBase 16 digits
+            str | (base@(first:_), '#':digits) <- break (== '#') str ->
+                all isDigit base && first /= '0' && length base <= 2 &&
+                    read base `elem` [2..64] && isInBase (read base) digits
+            _ -> False
+      dropSign (c:rest) | c `elem` "+-" = rest
+      dropSign str = str
+      isInBase :: Int -> String -> Bool
+      isInBase base str = not (null str) && all (`elem` digits) str
+        where
+            digits = take base allDigits ++ (if base <= 36 then map toUpper $ take base allDigits else [])
+            allDigits = ['0'..'9'] ++ ['a'..'z'] ++ ['A'..'Z'] ++ "@_"
 
       isNum t =
         case getWordParts t of

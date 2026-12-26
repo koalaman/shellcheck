@@ -4,6 +4,7 @@
 ### Changed
 
 ### Fixed
+- SC2309: No longer warns about hex and `base#n` constants in `[[ ]]`
 
 ### Added
 
