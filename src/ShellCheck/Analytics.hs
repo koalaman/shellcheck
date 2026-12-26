@@ -4119,6 +4119,8 @@ prop_checkUseBeforeDefinition10 = verifyTree checkUseBeforeDefinition "#!/usr/bi
 prop_checkUseBeforeDefinition11 = verifyTree checkUseBeforeDefinition "#!/usr/bin/env bats\nf\n@test 'foo' { true; }\nf() { true; }"
 prop_checkUseBeforeDefinition12 = verifyNotTree checkUseBeforeDefinition "setup() { f() { true; }; }; f; f() { true; }"
 prop_checkUseBeforeDefinition13 = verifyNotTree checkUseBeforeDefinition "#!/usr/bin/env bats\nsetup() { f() { true; }; }\n@test \"a\" {\n  f\n}\n@test \"b\" {\n  f() { true; }\n}"
+prop_checkUseBeforeDefinition14 = verifyTree checkUseBeforeDefinition "f; f() { true; }; x=$(foo)"
+prop_checkUseBeforeDefinition15 = verifyNotTree checkUseBeforeDefinition "main() { x=$(f); g; y=$(f); }; f() { true; }; g() { true; }; main"
 checkUseBeforeDefinition :: Parameters -> Token -> [TokenComment]
 checkUseBeforeDefinition params t = fromMaybe [] $ do
     cfga <- cfgAnalysis params
@@ -5389,6 +5391,8 @@ prop_checkOverwrittenExitCode6 = verify checkOverwrittenExitCode "x; [ $? -gt 0 
 prop_checkOverwrittenExitCode6a = verify checkOverwrittenExitCode "x; [ $? -eq 0 ] && exit $?"
 prop_checkOverwrittenExitCode7 = verifyNot checkOverwrittenExitCode "[ 1 -eq 2 ]; status=$?"
 prop_checkOverwrittenExitCode8 = verifyNot checkOverwrittenExitCode "[ 1 -eq 2 ]; exit $?"
+prop_checkOverwrittenExitCode8a = verifyNot checkOverwrittenExitCode "[ 1 -eq 2 ]; echo $?; x=$(foo)"
+prop_checkOverwrittenExitCode8b = verifyNot checkOverwrittenExitCode "[ 1 -eq 2 ]; foo \"$(echo $?)$(bar)\""
 prop_checkOverwrittenExitCode9  = verifyNot checkOverwrittenExitCode "[[ -e \"./lockfile\" ]] || retval=$?"
 prop_checkOverwrittenExitCode10 = verifyNot checkOverwrittenExitCode "[ -e \"./lockfile\" ] || retval=$?"
 prop_checkOverwrittenExitCode11 = verifyNot checkOverwrittenExitCode "[ 1 -eq 2 ] && status=$?"
