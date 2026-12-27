@@ -305,6 +305,11 @@ Valid keys are:
     used to tell shellcheck where to look for a file whose name is determined
     at runtime, or to skip a source by telling it to use `/dev/null`.
 
+**source-like**
+:   Treat the given functions like `source`, so that the file passed as their
+    first argument is followed. Takes a comma separated list of names, and
+    multiple directives accumulate. Example: `source-like=sourceOnce,require`.
+
 **source-path**
 :   Add a directory to the search path for `source`/`.` statements (by default,
     only ShellCheck's working directory is included). Absolute paths will also
