@@ -4,6 +4,8 @@
 ### Changed
 
 ### Fixed
+- SC2123: No longer warns when PATH is extended through parameter expansions
+  like `${PATH:+:$PATH}`
 
 ### Added
 
