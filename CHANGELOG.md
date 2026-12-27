@@ -1,5 +1,6 @@
 ## Git
 ### Added
+- Add `source-like=name[,name...]` directive to follow custom functions like `source`
 
 ### Changed
 

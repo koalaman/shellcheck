@@ -1093,6 +1093,11 @@ readAnnotationWithoutPrefix sandboxed = do
                 dirname <- quoted (many1 anyChar) <|> (many1 $ noneOf " \n")
                 return [SourcePath dirname]
 
+            "source-like" -> do
+                names <- plainOrQuoted $
+                    many1 (noneOf " ,\n\r\"'") `sepBy1` char ','
+                return [SourceLike names]
+
             "shell" -> do
                 pos <- getPosition
                 shell <- quoted (many1 anyChar) <|> (many1 $ noneOf " \n")
@@ -2163,6 +2168,8 @@ readSeparator =
             end <- getPosition
             return (Nothing, (start, end))
 
+prop_readSourceLike = isWarning readScript "# shellcheck source-like=sourceOnce\n\nsourceOnce \"$1\"\n"
+prop_readSourceLike2 = isOk readScript "sourceOnce \"$1\"\n"
 prop_readSimpleCommand = isOk readSimpleCommand "echo test > file"
 prop_readSimpleCommand2 = isOk readSimpleCommand "cmd &> file"
 prop_readSimpleCommand3 = isOk readSimpleCommand "export foo=(bar baz)"
@@ -2215,8 +2222,11 @@ readSimpleCommand = called "simple command" $ do
             id2 <- getNewIdFor id1
 
             let result = makeSimpleCommand id1 id2 prefix [cmd] suffix
+            annotations <- getCurrentAnnotations True
+            let sourceLikes = concat [names | SourceLike names <- annotations]
+
             case () of
-                _ | isCommand ["source", "."] cmd -> readSource result
+                _ | isCommand (["source", "."] ++ sourceLikes) cmd -> readSource result
                 _ | isCommand ["trap"] cmd -> do
                         syntaxCheckTrap result
                         return result

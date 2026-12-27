@@ -153,6 +153,7 @@ data Annotation =
     | SourceOverride String
     | ShellOverride String
     | SourcePath String
+    | SourceLike [String]
     | ExternalSources Bool
     | ExtendedAnalysis ExtendedAnalysisAnnotation
     deriving (Show, Eq)
