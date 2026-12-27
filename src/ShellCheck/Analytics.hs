@@ -3691,6 +3691,9 @@ prop_checkRedirectedNowhere5 = verifyNot checkRedirectedNowhere "foo | grep bar 
 prop_checkRedirectedNowhere6 = verifyNot checkRedirectedNowhere "var=$(value) 2> /dev/null"
 prop_checkRedirectedNowhere7 = verifyNot checkRedirectedNowhere "var=$(< file)"
 prop_checkRedirectedNowhere8 = verifyNot checkRedirectedNowhere "var=`< file`"
+prop_checkRedirectedNowhere9 = verifyNot checkRedirectedNowhere "curl -H @<(<<<\"Authorization: Bearer $token\")"
+prop_checkRedirectedNowhere10 = verifyNot checkRedirectedNowhere "cat <(<<<foo | tr a b)"
+prop_checkRedirectedNowhere11 = verifyNot checkRedirectedNowhere "var=$(<<<foo | tr a b)"
 checkRedirectedNowhere params token =
     case token of
         T_Pipeline _ _ [single] -> sequence_ $ do
@@ -3700,6 +3703,7 @@ checkRedirectedNowhere params token =
 
         T_Pipeline _ _ list -> forM_ list $ \x -> sequence_ $ do
             redir <- getDanglingRedirect x
+            guard . not $ isInExpansion token
             return $ err (getId redir) 2189 "You can't have | between this redirection and the command it should apply to."
 
         _ -> return ()
@@ -3708,6 +3712,7 @@ checkRedirectedNowhere params token =
         case NE.tail $ getPath (parentMap params) t of
             T_DollarExpansion _ [_] : _ -> True
             T_Backticked _ [_] : _ -> True
+            T_ProcSub _ _ [_] : _ -> True
             t@T_Annotation {} : _ -> isInExpansion t
             _ -> False
     getDanglingRedirect token =
