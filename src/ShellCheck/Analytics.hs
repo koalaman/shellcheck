@@ -1015,10 +1015,25 @@ prop_checkArrayWithoutIndex9 = verifyTree checkArrayWithoutIndex "read -r -a arr
 prop_checkArrayWithoutIndex10 = verifyTree checkArrayWithoutIndex "read -ra arr <<< 'foo bar'; echo \"$arr\""
 prop_checkArrayWithoutIndex11 = verifyNotTree checkArrayWithoutIndex "read -rpfoobar r; r=42"
 prop_checkArrayWithoutIndex12 = verifyNotTree checkArrayWithoutIndex "#!/bin/sh\nPIPESTATUS=foo"
-checkArrayWithoutIndex params _ =
+prop_checkArrayWithoutIndex13 = verifyNotTree checkArrayWithoutIndex "#!/bin/sh\nrun() { \"$@\"; }\nrun true\nlines=a\necho \"$lines\""
+prop_checkArrayWithoutIndex14 = verifyCodesTree checkArrayWithoutIndex [2128] "#!/usr/bin/env bats\nrun true\necho \"$lines\""
+prop_checkArrayWithoutIndex15 = verifyCodesTree checkArrayWithoutIndex [2128] "helper() { run true; echo \"$lines\"; }\n@test 'example' { helper; }"
+checkArrayWithoutIndex params root =
     doVariableFlowAnalysis readF writeF defaultSet (variableFlow params)
   where
     defaultSet = S.fromList $ if shellType params == Bash then arrayVariables else []
+
+    isBatsFile = declaresBats root || isNothing (doAnalysis (guard . not . isBatsTest) root)
+    declaresBats (T_Annotation _ annotations script) =
+        ShellOverride "bats" `elem` annotations || declaresBats script
+    declaresBats script@(T_Script _ (T_Literal _ shebang) _) =
+        executableFromShebang shebang == "bats" ||
+            maybe False (".bats" `isSuffixOf`) (filename script)
+    declaresBats _ = False
+
+    isBatsTest test@T_BatsTest {} = filename root == filename test
+    isBatsTest _ = False
+    filename t = posFile . fst <$> Map.lookup (getId t) (tokenPositions params)
     readF _ (T_DollarBraced id _ token) _ = do
         s <- get
         return . maybeToList $ do
@@ -1028,6 +1043,10 @@ checkArrayWithoutIndex params _ =
                     "Expanding an array without an index only gives the first element."
     readF _ _ _ = return []
 
+    -- The generic flow models Bats run for helpers in separate files. Only use
+    -- its assignments for array checks when the script has evidence of Bats.
+    writeF (T_SimpleCommand _ _ (cmd:_)) _ _ _
+        | getLiteralString cmd == Just "run" && not isBatsFile = return []
     writeF _ (T_Assignment id mode name [] _) _ (DataString _) = do
         isArray <- gets (S.member name)
         return $ if not isArray then [] else
