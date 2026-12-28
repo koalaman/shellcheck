@@ -648,6 +648,22 @@ getAssociativeArrays t =
             T_Assignment _ _ name _ _ -> return name
             _ -> Nothing
 
+-- Get the words in strings that the shell evaluates later, such as "cleanup"
+-- and "exit" (and "EXIT") in: trap 'cleanup "$dir"; exit' EXIT
+getDeferredWords :: Token -> [String]
+getDeferredWords t =
+    execWriter $ doAnalysis f t
+  where
+    f :: Token -> Writer [String] ()
+    f t@(T_SimpleCommand _ _ (_:args)) =
+        when (getCommandName t `elem` [Just "trap", Just "alias"]) $
+            mapM_ tellWords args
+    f (T_Assignment _ _ "PS4" _ value) = tellWords value
+    f _ = return ()
+
+    tellWords = tell . words . map separate . getLiteralStringDef " "
+    separate c = if c `elem` "\"$&'();<=>`{|}" then ' ' else c
+
 -- A Pseudoglob is a wildcard pattern used for checking if a match can succeed.
 -- For example, [[ $(cmd).jpg == [a-z] ]] will give the patterns *.jpg and ?, which
 -- can be proven never to match.

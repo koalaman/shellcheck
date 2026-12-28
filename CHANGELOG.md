@@ -4,6 +4,8 @@
 ### Changed
 
 ### Fixed
+- SC2329: Functions used by `trap`, `alias` or `PS4` no longer warn when the
+  script ends with `exit`
 
 ### Added
 

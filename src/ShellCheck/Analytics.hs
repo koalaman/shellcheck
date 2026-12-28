@@ -2288,6 +2288,11 @@ prop_checkSpacefulnessCfg63 = verify checkSpacefulnessCfg "f && declare -i s; s=
 prop_checkSpacefulnessCfg64 = verifyNot checkSpacefulnessCfg "declare -i s; s='x + y'; x=$s; echo $x"
 prop_checkSpacefulnessCfg65 = verifyNot checkSpacefulnessCfg "f() { s=$?; echo $s; }; f"
 prop_checkSpacefulnessCfg66 = verifyNot checkSpacefulnessCfg "f() { s=$?; echo $s; }"
+prop_checkSpacefulnessCfg67 = verifyNot checkSpacefulnessCfg "f() { s=1; echo $s; }; trap f EXIT; exit"
+prop_checkSpacefulnessCfg68 = verifyNot checkSpacefulnessCfg "s=1; f() { echo $s; }; g() { f; }; trap g EXIT; f; exit"
+prop_checkSpacefulnessCfg69 = verify checkSpacefulnessCfg "s=1; f() { echo $s; }; trap f EXIT; s='a b'; exit"
+prop_checkSpacefulnessCfg70 = verify checkSpacefulnessCfg "f() { echo $s; }; trap f EXIT; s='a b'; foo && exit; s=1; exit"
+prop_checkSpacefulnessCfg71 = verify checkSpacefulnessCfg "s=1; f() { echo $s; }; trap f EXIT; main() { s='a b'; exit; }; main"
 
 checkSpacefulnessCfg = checkSpacefulnessCfg' True
 checkVerboseSpacefulnessCfg = checkSpacefulnessCfg' False
@@ -5352,6 +5357,14 @@ prop_checkCommandIsUnreachable9 = verifyNot checkCommandIsUnreachable "f() { cas
 prop_checkCommandIsUnreachable10 = verifyNot checkCommandIsUnreachable "f() { case x in *) : ;& foo) : ;;& bar) return;; esac; echo x; }; f"
 prop_checkCommandIsUnreachable11 = verify checkCommandIsUnreachable "f() { case x in *) : ;& foo) return;; esac; echo x; }; f"
 prop_checkCommandIsUnreachable12 = verifyNot checkCommandIsUnreachable "f() { case x in *) : ;;& foo) return;; *) :;; esac; echo x; }; f"
+prop_checkCommandIsUnreachable13 = verifyNot checkCommandIsUnreachable "f() { foo; }; trap f EXIT; exit"
+prop_checkCommandIsUnreachable14 = verifyNot checkCommandIsUnreachable "trap 'x=$?; if g; then f \"$x\"; fi' EXIT; g() { foo; }; f() { g; }; exit"
+prop_checkCommandIsUnreachable15 = verifyNot checkCommandIsUnreachable "f() { foo; }; trap \"f '$1'\" EXIT; die() { exit 1; }; die"
+prop_checkCommandIsUnreachable16 = verifyNot checkCommandIsUnreachable "main() { f() { foo; }; trap f EXIT; exit; }; main"
+prop_checkCommandIsUnreachable17 = verifyNot checkCommandIsUnreachable "f() { foo; }; PS4='$(f) '; set -x; bar; exit"
+prop_checkCommandIsUnreachable18 = verifyNot checkCommandIsUnreachable "f() { foo; }; alias g=f; g; exit"
+prop_checkCommandIsUnreachable19 = verify checkCommandIsUnreachable "f() { foo; }; g() { foo; }; trap g EXIT; exit"
+prop_checkCommandIsUnreachable20 = verify checkCommandIsUnreachable "f() { foo; }; trap - EXIT; exit"
 checkCommandIsUnreachable params t =
     case t of
         T_Pipeline {} -> sequence_ $ do
