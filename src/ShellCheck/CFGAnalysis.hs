@@ -80,6 +80,7 @@ import qualified Data.Map as M
 import qualified Data.Set as S
 import qualified ShellCheck.Data as Data
 import ShellCheck.AST
+import ShellCheck.ASTLib
 import ShellCheck.CFG
 import ShellCheck.Prelude
 
@@ -536,6 +537,19 @@ mergeStates ctx def list =
     case list of
         [] -> return def
         (first:rest) -> foldM (mergeState ctx) first rest
+
+-- Combine the globals and functions of states from different data flows. Unlike a merge, this
+-- ignores the states that don't have a value, since the state of a function only has its changes.
+combineStates :: [InternalState] -> InternalState
+combineStates states = modified newInternalState {
+    sGlobalValues = combine mergeVariableState sGlobalValues,
+    sFunctionTargets = combine S.union sFunctionTargets
+}
+  where
+    combine merger field = VersionedMap {
+        mapVersion = -1,
+        mapStorage = M.unionsWith merger $ map (mapStorage . field) states
+    }
 
 -- Merge two maps, key by key. If both maps have a key, the 'merger' is used.
 -- If only one has the key, the 'reader' is used to fetch a second, and the two are merged as above.
@@ -1356,11 +1370,21 @@ analyzeControlFlow params t =
         -- Invoke all functions that were declared but not invoked
         -- This is so that we still get warnings for dead code
         -- (it's probably not actually dead, just used by a script that sources ours)
-        let declaredFunctions = getFunctionTargets exitState
+        --
+        -- If the script always exits, no other script can use its functions. The shell itself can
+        -- still invoke them, e.g. for a trap, with any of the states that the script exits with.
+        let alwaysExits = sIsReachable exitState == Just False
+        let finalState =
+                if alwaysExits
+                then combineStates $ concatMap (getExitStates (cfGraph cfg) . snd) $ M.elems invocations
+                else exitState
+        let deferredWords = S.fromList $ getDeferredWords t
+        let mayBeInvoked (FunctionDefinition name _ _) = not alwaysExits || name `S.member` deferredWords
+        let declaredFunctions = M.filter mayBeInvoked $ getFunctionTargets finalState
         let uninvoked = M.difference declaredFunctions invokedNodes
 
         let stragglerInput =
-                (env `patchState` exitState) {
+                (env `patchState` finalState) {
                     -- We don't want `die() { exit $?; }; echo "Sourced"` to assume $? is always echo
                     sExitCodes = Nothing
                 }
@@ -1410,6 +1434,16 @@ analyzeControlFlow params t =
     mergePair ctx (node, list) = do
         merged <- mergeAllStates ctx list
         return (node, merged)
+
+    -- Get the states in which a data flow may exit the script, directly or in a function it calls
+    getExitStates :: CFGraph -> StateMap -> [InternalState]
+    getExitStates graph states = do
+        (node, (input, output)) <- M.toList states
+        guard $ isReachable input
+        guard $ lab graph node == Just CFResolvedExit || not (isReachable output)
+        return input
+      where
+        isReachable state = sIsReachable state /= Just False
 
     -- Get the all the functions defined in an InternalState
     getFunctionTargets :: InternalState -> M.Map Node FunctionDefinition
