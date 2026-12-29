@@ -2576,6 +2576,9 @@ prop_checkUnused73 = verifyTree checkUnusedAssignments "#!/usr/bin/env -S bash\n
 prop_checkUnused74 = verifyTree checkUnusedAssignments "#!/usr/bin/env -S -i bash\nfoo=bar"
 prop_checkUnused75 = verifyNotTree checkUnusedAssignments "#!/bin/sh -a\nfoo=bar"
 prop_checkUnused76 = verifyNotTree checkUnusedAssignments "#!/usr/bin/env -S bash -a\nfoo=bar"
+prop_checkUnused77 = verifyTree checkUnusedAssignments "#!/usr/bin/env -S \"FOO=BAR -all\" sh\nfoo=bar"
+prop_checkUnused78 = verifyTree checkUnusedAssignments "#!/usr/bin/env -S -i -a FOO sh\nfoo=bar"
+prop_checkUnused79 = verifyNotTree checkUnusedAssignments "#!/bin/sh -ea\nfoo=bar"
 
 checkUnusedAssignments params t = execWriter (mapM_ warnFor unused)
   where

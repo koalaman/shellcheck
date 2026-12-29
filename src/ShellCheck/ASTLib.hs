@@ -776,31 +776,91 @@ prop_executableFromShebang9 = executableFromShebang "/usr/bin/env foo=bar dash" 
 prop_executableFromShebang10 = executableFromShebang "/bin/busybox sh" == "busybox sh"
 prop_executableFromShebang11 = executableFromShebang "/bin/busybox ash" == "busybox ash"
 
+prop_executableFromShebang12 = executableFromShebang "/usr/bin/env -S -i -a FOO sh" == "sh"
+prop_executableFromShebang13 = executableFromShebang "/usr/bin/env -S \"FOO=BAR -all\" sh" == "sh"
+prop_executableFromShebang14 = executableFromShebang "/usr/bin/env -u FOO bash" == "bash"
+prop_executableFromShebang15 = executableFromShebang "/usr/bin/env -S -- bash -x" == "bash"
+prop_executableFromShebang16 = executableFromShebang "/usr/bin/env -S /bin/bash -x" == "bash"
 -- Get the shell executable from a string like '/usr/bin/env bash'
 executableFromShebang :: String -> String
-executableFromShebang = shellFor
-  where
-    re = mkRegex "/env +(-S|--split-string=?)? *(.*)"
-    shellFor s | s `matches` re =
-        case matchRegex re s of
-            Just [flag, shell] -> fromEnvArgs (words shell)
-            _ -> ""
-    shellFor sb =
-        case words sb of
-            [] -> ""
-            [x] -> basename x
-            (first:second:args) | basename first == "busybox" ->
-                case basename second of
-                   "sh" -> "busybox sh"
-                   "ash" -> "busybox ash"
-                   x -> x
-            (first:args) | basename first == "env" ->
-                fromEnvArgs args
-            (first:_) -> basename first
+executableFromShebang = fst . shebangCommand
 
-    fromEnvArgs args = fromMaybe "" $ find (notElem '=') $ skipFlags args
-    basename s = reverse . takeWhile (/= '/') . reverse $ s
-    skipFlags = dropWhile ("-" `isPrefixOf`)
+prop_shebangCommand1 = shebangCommand "/bin/sh -e" == ("sh", ["-e"])
+prop_shebangCommand2 = shebangCommand "/usr/bin/env -S bash -x -a" == ("bash", ["-x", "-a"])
+prop_shebangCommand3 = shebangCommand "/usr/bin/env -S -i -a FOO sh" == ("sh", [])
+prop_shebangCommand4 = shebangCommand "/usr/bin/env -S \"FOO=BAR -all\" sh" == ("sh", [])
+prop_shebangCommand5 = shebangCommand "/usr/bin/env -S 'FOO=a b' bash -e" == ("bash", ["-e"])
+prop_shebangCommand6 = shebangCommand "/usr/bin/env --split-string=foo=bar bash -x" == ("bash", ["-x"])
+prop_shebangCommand7 = shebangCommand "/usr/bin/env -iu FOO bash -a" == ("bash", ["-a"])
+prop_shebangCommand8 = shebangCommand "/bin/busybox sh -e" == ("busybox sh", ["-e"])
+prop_shebangCommand9 = shebangCommand "" == ("", [])
+prop_shebangCommand10 = shebangCommand "  /usr/bin/env  -S  bash   -e  " == ("bash", ["-e"])
+-- Split a shebang like '/usr/bin/env -S bash -x' into the executable and the arguments it gets.
+-- Options and variable assignments that belong to `env` itself are left out, so `-a FOO` in
+-- '/usr/bin/env -S -a FOO sh' is not taken as an option to `sh`.
+shebangCommand :: String -> (String, [String])
+shebangCommand sb =
+    case shebangWords sb of
+        [] -> ("", [])
+        (first:args) | basename first == "env" -> fromEnvArgs args
+        (first:second:args) | basename first == "busybox" ->
+            case basename second of
+               "sh" -> ("busybox sh", args)
+               "ash" -> ("busybox ash", args)
+               x -> (x, args)
+        (first:args) -> (basename first, args)
+  where
+    fromEnvArgs args =
+        case dropWhile ('=' `elem`) $ skipEnvOptions args of
+            [] -> ("", [])
+            (cmd:rest) -> (basename cmd, rest)
+
+    -- `-S` and `--split-string` only say that the rest is split into words, which shebangWords
+    -- already did. A value glued to `--split-string=` is the first of those words.
+    skipEnvOptions args =
+        case args of
+            ("--":rest) -> rest
+            (opt:rest) | Just value <- stripPrefix "--split-string=" opt ->
+                skipEnvOptions $ filter (not . null) [value] ++ rest
+            (opt:rest) | opt `elem` ["--unset", "--chdir", "--argv0"] -> skipEnvOptions $ drop 1 rest
+            (('-':'-':_):rest) -> skipEnvOptions rest
+            (('-':flags@(_:_)):rest) -> skipEnvOptions $ dropValue flags rest
+            _ -> args
+
+    -- In a group of short options, one that takes a value takes the rest of the group,
+    -- or the next word if it is last.
+    dropValue flags rest =
+        case break (`elem` "uCaP") flags of
+            (_, [_]) -> drop 1 rest
+            _ -> rest
+
+    basename = reverse . takeWhile (/= '/') . reverse
+
+-- Split a shebang into words like `env -S` does, so quoted words are kept together.
+shebangWords :: String -> [String]
+shebangWords = start
+  where
+    start s =
+        case dropWhile isSpace s of
+            [] -> []
+            s' -> word "" s'
+
+    word acc s =
+        case s of
+            [] -> [reverse acc]
+            (c:rest) | isSpace c -> reverse acc : start rest
+            ('\\':c:rest) -> word (c:acc) rest
+            ('\'':rest) -> let (quoted, after) = break (== '\'') rest
+                            in word (reverse quoted ++ acc) (drop 1 after)
+            ('"':rest) -> doubleQuoted acc rest
+            (c:rest) -> word (c:acc) rest
+
+    doubleQuoted acc s =
+        case s of
+            [] -> [reverse acc]
+            ('"':rest) -> word acc rest
+            ('\\':c:rest) -> doubleQuoted (c:acc) rest
+            (c:rest) -> doubleQuoted (c:acc) rest
 
 
 -- Determining if a name is a variable
