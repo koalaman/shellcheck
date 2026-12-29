@@ -2572,6 +2572,13 @@ prop_checkUnused69 = verifyNotTree checkUnusedAssignments "var=1;if test -n \"$v
 prop_checkUnused70 = verifyNotTree checkUnusedAssignments "if [ -z \"$x\" ]; then echo 'x is not set'; fi"
 prop_checkUnused71 = verifyTree checkUnusedAssignments "x=\"${x:-1}\""
 prop_checkUnused72 = verifyTree checkUnusedAssignments ": \"${x:=1}\""
+prop_checkUnused73 = verifyTree checkUnusedAssignments "#!/usr/bin/env -S bash\nfoo=bar"
+prop_checkUnused74 = verifyTree checkUnusedAssignments "#!/usr/bin/env -S -i bash\nfoo=bar"
+prop_checkUnused75 = verifyNotTree checkUnusedAssignments "#!/bin/sh -a\nfoo=bar"
+prop_checkUnused76 = verifyNotTree checkUnusedAssignments "#!/usr/bin/env -S bash -a\nfoo=bar"
+prop_checkUnused77 = verifyTree checkUnusedAssignments "#!/usr/bin/env -S \"FOO=BAR -all\" sh\nfoo=bar"
+prop_checkUnused78 = verifyTree checkUnusedAssignments "#!/usr/bin/env -S -i -a FOO sh\nfoo=bar"
+prop_checkUnused79 = verifyNotTree checkUnusedAssignments "#!/bin/sh -ea\nfoo=bar"
 
 checkUnusedAssignments params t = execWriter (mapM_ warnFor unused)
   where

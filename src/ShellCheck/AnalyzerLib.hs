@@ -269,11 +269,16 @@ makeParameters spec = params
 isOptionSet :: [Char] -> Maybe Char -> Token -> Bool
 isOptionSet longOpt shortOpt root = isNothing $ doAnalysis (guard . not . isSetOption) root
   where
-    shebangRegex c = mkRegex $ "[[:space:]]-[^-]*" ++ [c]
+    -- Only options to the interpreter count, so `#!/usr/bin/env -S -a FOO sh` is not `sh -a`.
+    isShebangFlag c arg =
+        case arg of
+            ('-':'-':_) -> False
+            ('-':flags) -> c `elem` flags
+            _ -> False
     isSetOption t =
         case t of
             T_Script _ (T_Literal _ str) _ | isJust shortOpt ->
-                str `matches` shebangRegex (fromJust shortOpt)
+                any (isShebangFlag (fromJust shortOpt)) $ snd $ shebangCommand str
 
             T_SimpleCommand {}  -> fromMaybe False $ do
                 cmd <- getCommandName t
