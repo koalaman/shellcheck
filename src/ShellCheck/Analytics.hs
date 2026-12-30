@@ -2597,6 +2597,11 @@ prop_checkUnused79 = verifyTree checkUnusedAssignments "f() { local -n out=$1; o
 prop_checkUnused80 = verifyTree checkUnusedAssignments "f() { local -r out=$1; out=1; }"
 prop_checkUnused81 = verifyTree checkUnusedAssignments "f() { local -n out=$1; [[ -n $out ]]; }"
 prop_checkUnused82 = verifyTree checkUnusedAssignments "#!/usr/bin/env bats\nf() { local -n output=$1; }; @test 'foo' { run f x; }"
+prop_checkUnused83 = verifyTree checkUnusedAssignments "f() { local -n out; out=$1; }"
+prop_checkUnused84 = verifyNotTree checkUnusedAssignments "f() { local -n out; out=$1; out=1; }"
+prop_checkUnused85 = verifyTree checkUnusedAssignments "declare -n ref=_; for ref in foo bar; do :; done"
+prop_checkUnused86 = verifyTree checkUnusedAssignments "declare -n ref; for ref in foo bar; do :; done"
+prop_checkUnused87 = verifyNotTree checkUnusedAssignments "f() { local -n out; if foo; then out=$1; else out=$2; fi; out=1; }"
 
 checkUnusedAssignments params t = execWriter (mapM_ warnFor unused)
   where
@@ -2621,13 +2626,22 @@ checkUnusedAssignments params t = execWriter (mapM_ warnFor unused)
         ]
     -- Assigning to a nameref assigns to the variable it points to, which
     -- is generally one that the caller will use.
-    writtenNamerefs = S.fromList
-        [ name
-        | Assignment (base, _, name, source) <- flow
+    writtenNamerefs = Map.keysSet . Map.filter hasWrite $ Map.fromListWith (++)
+        [ (name, [(base, isTrueAssignmentSource source)])
+        | Assignment (base, _, name, source) <- reverse flow
         , S.member name namerefs
-        , not $ isNamerefDeclaration base || isBats base
-        , isTrueAssignmentSource source
+        , isTrueAssignmentSource source || isNamerefDeclaration base
         ]
+    hasWrite list = case list of
+        -- The first assignment after `local -n ref` picks the target
+        (base, False):_:rest | isNamerefDeclaration base -> hasWrite rest
+        (base, _):rest -> not (isNamerefDeclaration base || isBats base || isLoop base) || hasWrite rest
+        [] -> False
+    -- A nameref used as a loop variable is pointed to each item in turn
+    isLoop t = case t of
+        T_ForIn {} -> True
+        T_SelectIn {} -> True
+        _ -> False
     namerefs = S.fromList
         [ name
         | Assignment (base, _, name, _) <- flow
