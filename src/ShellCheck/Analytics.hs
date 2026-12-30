@@ -3455,13 +3455,34 @@ checkReadWithoutR _ _ = return ()
 
 prop_checkCpLegacyR1 = verify checkCpLegacyR "cp -r foo bar"
 prop_checkCpLegacyR2 = verifyNot checkCpLegacyR "cp -R foo bar"
+prop_checkCpLegacyR3 = verifyTreeFix (runNodeAnalysis checkCpLegacyR) "cp -rn foo bar" "cp -Rn foo bar"
+prop_checkCpLegacyR4 = verifyTreeFix (runNodeAnalysis checkCpLegacyR) "cp -pr foo bar" "cp -pR foo bar"
+prop_checkCpLegacyR5 = verifyTreeFix (runNodeAnalysis checkCpLegacyR) "cp -tarchive foo" "cp -tarchive foo"
+prop_checkCpLegacyR6 = verifyTreeFix (runNodeAnalysis checkCpLegacyR) "cp -b -S -src foo bar" "cp -b -S -src foo bar"
+prop_checkCpLegacyR7 = verifyTreeFix (runNodeAnalysis checkCpLegacyR) "cp -r$opts foo bar" "cp -r$opts foo bar"
+prop_checkCpLegacyR8 = verifyTreeFix (runNodeAnalysis checkCpLegacyR) "cp --target -rn foo" "cp --target -rn foo"
 checkCpLegacyR params t@T_SimpleCommand {} | t `isUnqualifiedCommand` "cp" = case legacyFlag of
-  Just (t, _) -> warnWithFix (getId t) 2336 "cp -r behavior is implementation-defined"
-                     (fixWith [replaceToken (getId t) params "-R"])
+  Just (flag, _) -> warnWithFix (getId flag) 2336 "cp -r behavior is implementation-defined"
+                     (fixFor flag)
   Nothing -> return ()
   where
     flags = getAllFlags t
     legacyFlag = find ((=="r") . snd) flags
+    -- Only rewrite literal flag groups. An r can also be part of an
+    -- option argument, e.g. the directory in -tarchive or a backup suffix.
+    simpleFlags = "abcdfHiLlNnPpRrsTuvXxZ"
+    -- A whole word can also be an argument, as in -S -src or --target -rn.
+    longOpts = [(name, True) | name <- inits "suffix" ++ inits "target-directory", length name > 1]
+    fixFor flag = fromMaybe newFix $ do
+        ('-':fs) <- getLiteralString flag
+        guard $ all (`elem` simpleFlags) fs
+        let before = takeWhile ((/= getId flag) . getId) (arguments t)
+        opts <- getOpts (True, True) (simpleFlags ++ "S:t:") longOpts (before ++ [flag])
+        (option, _) <- lookup "r" opts
+        guard $ getId option == getId flag
+        return $ fixWith [replaceToken (getId flag) params ('-' : map upgrade fs)]
+    upgrade 'r' = 'R'
+    upgrade c = c
 checkCpLegacyR _ _ = return ()
 
 prop_checkUncheckedCd1 = verifyTree checkUncheckedCdPushdPopd "cd ~/src; rm -r foo"
