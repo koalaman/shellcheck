@@ -27,6 +27,7 @@ import ShellCheck.Formatter.Format
 import Control.Monad
 import Data.Algorithm.Diff
 import Data.Array
+import Data.Char (isSpace)
 import Data.IORef
 import Data.List
 import qualified Data.Monoid as Monoid
@@ -197,11 +198,18 @@ normalizePath path =
         c:rest -> (if c == pathSeparator then '/' else c) : normalizePath rest
         [] -> []
 
+-- Like git diff, add a tab so patch doesn't stop at the first space.
+-- patch strips whitespace before the tab, so leave such names alone.
+delimitPath path
+    | ' ' `elem` path && not (isSpace $ last path) = path ++ "\t"
+    | otherwise = path
+
 formatDoc color (DiffDoc name lf regions) =
     let (most, last) = splitLast regions
+        headerPath prefix = delimitPath $ normalizePath $ prefix </> name
     in
-          (color bold $ "--- " ++ (normalizePath $ "a" </> name)) ++ "\n" ++
-          (color bold $ "+++ " ++ (normalizePath $ "b" </> name)) ++ "\n" ++
+          (color bold $ "--- " ++ headerPath "a") ++ "\n" ++
+          (color bold $ "+++ " ++ headerPath "b") ++ "\n" ++
           concatMap (formatRegion color LinefeedOk) most ++
           concatMap (formatRegion color lf) last
 
@@ -225,6 +233,16 @@ groupByMap f = M.fromListWith Monoid.mappend . map (\x -> (f x, x))
 b n = Both n n
 l = First
 r = Second
+
+prop_diffHeaderWithSpaces =
+    formatDoc nocolor (DiffDoc "copy script.sh" LinefeedOk []) ==
+        "--- a/copy script.sh\t\n+++ b/copy script.sh\t\n"
+prop_diffHeaderWithoutSpaces =
+    formatDoc nocolor (DiffDoc "scripts/run.sh" LinefeedOk []) ==
+        "--- a/scripts/run.sh\n+++ b/scripts/run.sh\n"
+prop_diffHeaderTrailingSpace =
+    formatDoc nocolor (DiffDoc "copy script.sh " LinefeedOk []) ==
+        "--- a/copy script.sh \n+++ b/copy script.sh \n"
 
 prop_identifiesProperContext = groupDiff [b 1, b 2, b 3, b 4, l 5, b 6, b 7, b 8, b 9] ==
     [(False, [b 1]), -- Omitted
