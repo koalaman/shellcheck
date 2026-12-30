@@ -1003,6 +1003,13 @@ checkArrayAsString _ (T_Assignment id _ _ _ word) =
           "Brace expansions and globs are literal in assignments. Quote it or use an array."
 checkArrayAsString _ _ = return ()
 
+-- Is this a command like `local -n ref=target`?
+isNamerefDeclaration cmd = case cmd of
+    T_SimpleCommand _ _ (name:_) ->
+        getLiteralString name `elem` map Just ["declare", "local", "typeset"]
+            && cmd `hasFlag` "n"
+    _ -> False
+
 prop_checkArrayWithoutIndex1 = verifyTree checkArrayWithoutIndex "foo=(a b); echo $foo"
 prop_checkArrayWithoutIndex2 = verifyNotTree checkArrayWithoutIndex "foo='bar baz'; foo=($foo); echo ${foo[0]}"
 prop_checkArrayWithoutIndex3 = verifyTree checkArrayWithoutIndex "coproc foo while true; do echo cow; done; echo $foo"
@@ -1015,6 +1022,12 @@ prop_checkArrayWithoutIndex9 = verifyTree checkArrayWithoutIndex "read -r -a arr
 prop_checkArrayWithoutIndex10 = verifyTree checkArrayWithoutIndex "read -ra arr <<< 'foo bar'; echo \"$arr\""
 prop_checkArrayWithoutIndex11 = verifyNotTree checkArrayWithoutIndex "read -rpfoobar r; r=42"
 prop_checkArrayWithoutIndex12 = verifyNotTree checkArrayWithoutIndex "#!/bin/sh\nPIPESTATUS=foo"
+prop_checkArrayWithoutIndex13 = verifyNotTree checkArrayWithoutIndex "f() { local -n r=$1; r+=(a); }; g() { local -n r=$1; r+=(b); }"
+prop_checkArrayWithoutIndex14 = verifyNotTree checkArrayWithoutIndex "a=(1 2); b=(3); declare -n r=a; r+=(4); unset -n r; declare -n r=b"
+prop_checkArrayWithoutIndex15 = verifyTree checkArrayWithoutIndex "r=(a); f() { local -n r=$1; r+=(b); }; echo $r"
+prop_checkArrayWithoutIndex16 = verifyTree checkArrayWithoutIndex "f() { local -n r=$1; r=(a); r=b; }"
+prop_checkArrayWithoutIndex17 = verifyTree checkArrayWithoutIndex "r=(a); export -n r=b"
+prop_checkArrayWithoutIndex18 = verifyNotTree checkArrayWithoutIndex "f() { local r=(a); }; g() { local -n r; r=$1; echo \"$r\"; }"
 checkArrayWithoutIndex params _ =
     doVariableFlowAnalysis readF writeF defaultSet (variableFlow params)
   where
@@ -1028,6 +1041,8 @@ checkArrayWithoutIndex params _ =
                     "Expanding an array without an index only gives the first element."
     readF _ _ _ = return []
 
+    -- The value is the name of the target, not a string assigned to the array
+    writeF base T_Assignment {} _ _ | isNamerefDeclaration base = return []
     writeF _ (T_Assignment id mode name [] _) _ (DataString _) = do
         isArray <- gets (S.member name)
         return $ if not isArray then [] else
@@ -2572,6 +2587,16 @@ prop_checkUnused69 = verifyNotTree checkUnusedAssignments "var=1;if test -n \"$v
 prop_checkUnused70 = verifyNotTree checkUnusedAssignments "if [ -z \"$x\" ]; then echo 'x is not set'; fi"
 prop_checkUnused71 = verifyTree checkUnusedAssignments "x=\"${x:-1}\""
 prop_checkUnused72 = verifyTree checkUnusedAssignments ": \"${x:=1}\""
+prop_checkUnused73 = verifyNotTree checkUnusedAssignments "f() { local -n out=$1; out=1; }"
+prop_checkUnused74 = verifyNotTree checkUnusedAssignments "f() { declare -n out=$1; read -r out; }"
+prop_checkUnused75 = verifyNotTree checkUnusedAssignments "f() { typeset -n out=$1; out=(foo); }"
+prop_checkUnused76 = verifyNotTree checkUnusedAssignments "declare -n ref=_; for ref in foo bar; do ref=hello; done"
+prop_checkUnused77 = verifyNotTree checkUnusedAssignments "f() { local -n a=$1 b=$2; a=1; (( b = 2 )); }"
+prop_checkUnused78 = verifyTree checkUnusedAssignments "f() { local -n out=$1; }"
+prop_checkUnused79 = verifyTree checkUnusedAssignments "f() { local -n out=$1; other=1; }"
+prop_checkUnused80 = verifyTree checkUnusedAssignments "f() { local -r out=$1; out=1; }"
+prop_checkUnused81 = verifyTree checkUnusedAssignments "f() { local -n out=$1; [[ -n $out ]]; }"
+prop_checkUnused82 = verifyTree checkUnusedAssignments "#!/usr/bin/env bats\nf() { local -n output=$1; }; @test 'foo' { run f x; }"
 
 checkUnusedAssignments params t = execWriter (mapM_ warnFor unused)
   where
@@ -2592,6 +2617,21 @@ checkUnusedAssignments params t = execWriter (mapM_ warnFor unused)
         , not $ isBats base
         , not $ isSelfDefault False token name  -- with ':' no-op the variable is being assigned
         , not $ isSetUnsetCheck token
+        , not $ S.member name writtenNamerefs
+        ]
+    -- Assigning to a nameref assigns to the variable it points to, which
+    -- is generally one that the caller will use.
+    writtenNamerefs = S.fromList
+        [ name
+        | Assignment (base, _, name, source) <- flow
+        , S.member name namerefs
+        , not $ isNamerefDeclaration base || isBats base
+        , isTrueAssignmentSource source
+        ]
+    namerefs = S.fromList
+        [ name
+        | Assignment (base, _, name, _) <- flow
+        , isNamerefDeclaration base
         ]
     -- Variables set by bats' run (or pretended to be set by @test)
     -- are for the caller to check, if needed
