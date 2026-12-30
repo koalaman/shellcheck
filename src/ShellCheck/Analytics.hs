@@ -1857,10 +1857,31 @@ checkPS1Assignments _ _ = return ()
 prop_checkBackticks1 = verify checkBackticks "echo `foo`"
 prop_checkBackticks2 = verifyNot checkBackticks "echo $(foo)"
 prop_checkBackticks3 = verifyNot checkBackticks "echo `#inlined comment` foo"
-checkBackticks params (T_Backticked id list) | not (null list) =
+prop_checkBackticks4 = verifyTreeFix (runNodeAnalysis checkBackticks) "dir=`(cd src && pwd)`" "dir=$( (cd src && pwd))"
+prop_checkBackticks5 = verifyTreeFix (runNodeAnalysis checkBackticks) "x=`(foo) | bar && baz`" "x=$( (foo) | bar && baz)"
+prop_checkBackticks6 = verifyTreeFix (runNodeAnalysis checkBackticks) "x=`((i++)); echo $i`" "x=$( ((i++)); echo $i)"
+prop_checkBackticks7 = verifyTreeFix (runNodeAnalysis checkBackticks) "x=` (pwd) `" "x=$( (pwd) )"
+prop_checkBackticks8 = verifyTreeFix (runNodeAnalysis checkBackticks) "x=`pwd`" "x=$(pwd)"
+checkBackticks params (T_Backticked id (cmd:_)) =
     addComment $
         makeCommentWithFix StyleC id 2006  "Use $(...) notation instead of legacy backticks `...`."
-            (fixWith [replaceStart id params 1 "$(", replaceEnd id params 1 ")"])
+            (fixWith [replaceStart id params 1 opening, replaceEnd id params 1 ")"])
+  where
+    -- Keep a leading ( separate from $( so the shell won't parse $(( as arithmetic.
+    opening = if startsWithParen cmd then "$( " else "$("
+    startsWithParen t = case t of
+        T_Backgrounded _ x -> startsWithParen x
+        T_KshCoprocess _ x -> startsWithParen x
+        T_AndIf _ x _ -> startsWithParen x
+        T_OrIf _ x _ -> startsWithParen x
+        T_Pipeline _ _ (x:_) -> startsWithParen x
+        T_Redirecting _ _ x -> startsWithParen x
+        T_Subshell i _ -> adjacent i
+        T_Arithmetic i _ -> adjacent i
+        _ -> False
+    adjacent i =
+        let start = fst $ tokenPositions params Map.! id
+        in fst (tokenPositions params Map.! i) == start { posColumn = posColumn start + 1 }
 checkBackticks _ _ = return ()
 
 
