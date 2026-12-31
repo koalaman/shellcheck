@@ -1,5 +1,6 @@
 ## Git
 ### Added
+- SC2342: Warn about `((n++))` ending the script under `set -e`
 
 ### Changed
 

@@ -208,6 +208,7 @@ nodeChecks = [
     ,checkPlusEqualsNumber
     ,checkExpansionWithRedirection
     ,checkUnaryTestA
+    ,checkArithmeticExitsScript
     ]
 
 optionalChecks = map fst optionalTreeChecks
@@ -5606,6 +5607,81 @@ checkUnaryTestA params t =
             styleWithFix id 2331 "For file existence, prefer standard -e over legacy -a." $
                 fixWith [replaceStart id params 2 "-e"]
         _ -> return ()
+
+prop_checkArithmeticExitsScript1 = verify checkArithmeticExitsScript "set -e; ((n++))"
+prop_checkArithmeticExitsScript2 = verify checkArithmeticExitsScript "set -euo pipefail; ((n--))"
+prop_checkArithmeticExitsScript3 = verify checkArithmeticExitsScript "#!/bin/bash -e\n((--n))"
+prop_checkArithmeticExitsScript4 = verify checkArithmeticExitsScript "set -e; ((i+=2, n++))"
+prop_checkArithmeticExitsScript5 = verify checkArithmeticExitsScript "set -e; for f in *; do ((n++)); done"
+prop_checkArithmeticExitsScript6 = verify checkArithmeticExitsScript "set -e; true && ((n++))"
+prop_checkArithmeticExitsScript7 = verify checkArithmeticExitsScript "set -e; if true; then ((n++)); fi"
+prop_checkArithmeticExitsScript8 = verify checkArithmeticExitsScript "set -e; ((a[i]++))"
+prop_checkArithmeticExitsScriptN1 = verifyNot checkArithmeticExitsScript "((n++))"
+prop_checkArithmeticExitsScriptN2 = verifyNot checkArithmeticExitsScript "set -e; ((n++)) || true"
+prop_checkArithmeticExitsScriptN3 = verifyNot checkArithmeticExitsScript "set -e; ((n++)) && echo x"
+prop_checkArithmeticExitsScriptN4 = verifyNot checkArithmeticExitsScript "set -e; if ((n++)); then echo x; fi"
+prop_checkArithmeticExitsScriptN5 = verifyNot checkArithmeticExitsScript "set -e; while ((n--)); do echo x; done"
+prop_checkArithmeticExitsScriptN6 = verifyNot checkArithmeticExitsScript "set -e; for ((i=0; i<3; i++)); do echo x; done"
+prop_checkArithmeticExitsScriptN7 = verifyNot checkArithmeticExitsScript "set -e; ((n+=1)); ((++n)); n=$((n+1)); : $((n++))"
+prop_checkArithmeticExitsScriptN8 = verifyNot checkArithmeticExitsScript "set -e; ((n++, i+=2))"
+prop_checkArithmeticExitsScript9 = verify checkArithmeticExitsScript "set -e; n=0; ((n++))"
+prop_checkArithmeticExitsScript10 = verify checkArithmeticExitsScript "set -e; f() { local n=0; ((n++)); }; f"
+prop_checkArithmeticExitsScript11 = verify checkArithmeticExitsScript "set -e; n=5; ((--n))"
+prop_checkArithmeticExitsScript12 = verify checkArithmeticExitsScript "set -e; ((n=0)); ((n++))"
+prop_checkArithmeticExitsScriptN9 = verifyNot checkArithmeticExitsScript "set -e; n=1; ((n++))"
+prop_checkArithmeticExitsScriptN10 = verifyNot checkArithmeticExitsScript "set -e; f() { local n=10; while [ $n -gt 0 ]; do ((n--)); done; }; f"
+prop_checkArithmeticExitsScriptN11 = verifyNot checkArithmeticExitsScript "set -e; n=$1; ((n++))"
+prop_checkArithmeticExitsScriptN12 = verifyNot checkArithmeticExitsScript "set -e; n=0; set +e; ((n++)); set -e"
+prop_checkArithmeticExitsScriptN13 = verifyNot checkArithmeticExitsScript "set -o errexit; n=0; set +o errexit; ((n++))"
+prop_checkArithmeticExitsScript13 = verify checkArithmeticExitsScript "set -e; n=0; set +x; ((n++))"
+prop_checkArithmeticExitsScriptN14 = verifyNot checkArithmeticExitsScript "#!/usr/bin/env bats\nset -e\n@test \"x\" { n=0; ((n++)); }"
+prop_checkArithmeticExitsScriptN15 = verifyNot checkArithmeticExitsScript "set -e; if { ((n++)); true; }; then echo x; fi"
+-- (( )) fails when its value is 0, so under errexit a counter that is
+-- incremented from 0 with ((n++)) silently ends the script.
+-- ((++n)) is left alone, since it only fails when going from -1 to 0.
+-- ((n++)) and ((n--)) are only reported if n may start as 0: it is set to 0
+-- somewhere, never set at all, or an array element.
+checkArithmeticExitsScript params t =
+    case t of
+        T_Arithmetic id expr
+            | hasErrexit params && not errexitIsToggled &&
+                isCounter expr && not (isCondition $ getPath (parentMap params) t) ->
+                warn id 2342 $
+                    "With set -e, this exits the script when it evaluates to 0. " ++
+                    "Use an assignment like 'n=$((n+1))', or add '|| true'."
+        _ -> return ()
+  where
+    isCounter expr =
+        case expr of
+            TA_Unary _ "--|" _ -> True
+            TA_Unary _ op var | op `elem` ["|++", "|--"] -> mayStartAtZero var
+            TA_Sequence _ list@(_:_) -> isCounter $ last list
+            _ -> False
+
+    mayStartAtZero var =
+        case var of
+            TA_Variable _ name [] ->
+                let values = [value | (n, value) <- assignments, n == name]
+                in null values || any (`elem` [Just "", Just "0"]) values
+            _ -> True
+
+    -- A script that also turns errexit off may well do so around the counter.
+    errexitIsToggled = getAny . execWriter $ doAnalysis findDisabled (rootNode params)
+    findDisabled token =
+        case token of
+            T_SimpleCommand _ _ (_:args) | token `isUnqualifiedCommand` "set" ->
+                let words = mapMaybe getLiteralString args
+                in when (any disablesE words || ("+o", "errexit") `elem` zip words (drop 1 words)) $
+                    tell $ Any True
+            _ -> return ()
+    disablesE word = "+" `isPrefixOf` word && 'e' `elem` word
+
+    assignments = execWriter $ doAnalysis findAssignment (rootNode params)
+    findAssignment token =
+        case token of
+            T_Assignment _ Assign name [] value -> tell [(name, getLiteralString value)]
+            TA_Assignment _ "=" (TA_Variable _ name []) value -> tell [(name, getLiteralString value)]
+            _ -> return ()
 
 return []
 runTests =  $( [| $(forAllProperties) (quickCheckWithResult (stdArgs { maxSuccess = 1 }) ) |])
