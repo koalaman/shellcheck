@@ -1547,23 +1547,52 @@ prop_readExtglob5 = isOk readExtglob "+(!(foo *(bar)))"
 prop_readExtglob6 = isOk readExtglob "*(((||))|())"
 prop_readExtglob7 = isOk readExtglob "*(<>)"
 prop_readExtglob8 = isOk readExtglob "@(|*())"
+prop_readKshCountedExtglob = isOk readScript "#!/bin/ksh\n[[ 172.31.2.13/24 == {3}({1,3}(\\d).){1,3}(\\d)* ]]"
+prop_readKshOpenBounds = isOk readScript "#!/bin/ksh\ncase \"$1\" in {2,}(a){,1}(b)) echo yes;; esac"
+prop_readKshEmptyCount = isNotOk readScript "#!/bin/ksh\n[[ a == {}(a) ]]"
+prop_readBashCountedExtglob = isNotOk readScript "#!/bin/bash\n[[ aaa == {3}(a) ]]"
+prop_readKshExtglobEscape = isOk readScript "#!/bin/ksh\n[[ id42 == @(id\\d\\d|\\)) ]]"
+prop_readBashExtglobEscape = isWarning readScript "#!/bin/bash\n[[ d == @(\\d) ]]"
 readExtglob = called "extglob" $ do
     start <- startSpan
-    c <- try $ do
-            f <- extglobStart
-            char '('
-            return f
+    op <- try $ ((:[]) <$> extglobStart <|> readKshCount) <* char '('
     contents <- readExtglobPart `sepBy` char '|'
     char ')'
     id <- endSpan start
-    return $ T_Extglob id [c] contents
+    return $ T_Extglob id op contents
+  where
+    readKshCount = do
+        char '{'
+        shell <- parseShellType <$> getState
+        guard $ shell == Ksh
+        lower <- many digit
+        upper <- option "" $ (:) <$> char ',' <*> many digit
+        guard $ not (null lower && null upper)
+        char '}'
+        return $ "{" ++ lower ++ upper ++ "}"
 
 readExtglobPart = do
     start <- startSpan
-    x <- many (readExtglobGroup <|> readNormalWordPart "" <|> readSpacePart <|> readExtglobLiteral)
+    x <- many $ choice [
+        readExtglobGroup,
+        readKshLiteral,
+        readNormalWordPart "",
+        readSpacePart,
+        readExtglobLiteral
+      ]
     id <- endSpan start
     return $ T_NormalWord id x
   where
+    -- Read one literal part at a time so a prefix like "id" in id\d
+    -- doesn't consume the following character class as a normal escape.
+    readKshLiteral = do
+        shell <- parseShellType <$> getState
+        guard $ shell == Ksh
+        T_Glob `withParser` readKshClass <|> T_Literal `withParser` readNormalLiteralPart ""
+    readKshClass = try $ do
+        backslash
+        c <- oneOf "dDsSwW"
+        return ['\\', c]
     readExtglobGroup = do
         char '('
         start <- startSpan
