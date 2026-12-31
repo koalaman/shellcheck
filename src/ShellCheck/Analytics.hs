@@ -2969,6 +2969,10 @@ prop_checkCharRangeGlob6 = verifyNot checkCharRangeGlob "[[ $x == [!!]* ]]"
 prop_checkCharRangeGlob7 = verifyNot checkCharRangeGlob "[[ -v arr[keykey] ]]"
 prop_checkCharRangeGlob8 = verifyNot checkCharRangeGlob "[[ arr[keykey] -gt 1 ]]"
 prop_checkCharRangeGlob9 = verifyNot checkCharRangeGlob "read arr[keykey]" -- tr has 2313
+prop_checkCharRangeGlob10 = verifyNot checkCharRangeGlob "#!/bin/ksh\n[[ 4 == @([\\d\\s]) ]]"
+prop_checkCharRangeGlob11 = verify checkCharRangeGlob "#!/bin/ksh\n[[ d == @([\\\\dd]) ]]"
+prop_checkCharRangeGlob12 = verify checkCharRangeGlob "#!/bin/bash\n[[ d == @([\\\\dd]) ]]"
+prop_checkCharRangeGlob13 = verify checkCharRangeGlob "#!/bin/ksh\n[[ d == [\\\\dd] ]]"
 checkCharRangeGlob p t@(T_Glob id str) |
   isCharClass str && not isIgnoredCommand && not (isDereferenced t) =
     if ":" `isPrefixOf` contents
@@ -2981,7 +2985,14 @@ checkCharRangeGlob p t@(T_Glob id str) |
   where
     isCharClass str = "[" `isPrefixOf` str && "]" `isSuffixOf` str
     contents = dropNegation . drop 1 . take (length str - 1) $ str
-    hasDupes = any ((>1) . length) . group . sort . filter (/= '-') $ contents
+    hasDupes = any ((>1) . length) . group . sort . filter (/= "-") $ elements contents
+    elements ('\\':c:rest) | inKshPattern = ['\\', c] : elements rest
+    elements (c:rest) = [c] : elements rest
+    elements [] = []
+    inKshPattern =
+        case NE.tail $ getPath (parentMap p) t of
+            T_NormalWord {} : T_Extglob {} : _ -> shellType p == Ksh
+            _ -> False
     dropNegation s =
         case s of
             '!':rest -> rest

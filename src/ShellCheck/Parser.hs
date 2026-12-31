@@ -1196,19 +1196,21 @@ checkPossibleTermination pos [T_Literal _ x] terminators =
         parseProblemAt pos WarningC 1010 $ "Use semicolon or linefeed before '" ++ x ++ "' (or quote to make it literal)."
 checkPossibleTermination _ _ _ = return ()
 
-readNormalWordPart end = do
+readNormalWordPart end = readWordPart end readGlob (readNormalLiteral end)
+
+readWordPart end glob literal = do
     notFollowedBy2 $ oneOf end
     checkForParenthesis
     choice [
         readSingleQuoted,
         readDoubleQuoted,
-        readGlob,
+        glob,
         readNormalDollar,
         readBraced,
         readUnquotedBackTicked,
         readProcSub,
         readUnicodeQuote,
-        readNormalLiteral end,
+        literal,
         readLiteralCurlyBraces
       ]
   where
@@ -1468,7 +1470,9 @@ prop_readGlob7 = isOk readGlob "[^[]"
 prop_readGlob8 = isOk readGlob "[*?]"
 prop_readGlob9 = isOk readGlob "[!]^]"
 prop_readGlob10 = isOk readGlob "[]]"
-readGlob = readExtglob <|> readSimple <|> readClass <|> readGlobbyLiteral
+readGlob = readGlobWith (readNormalLiteralPart "]")
+
+readGlobWith classPart = readExtglob <|> readSimple <|> readClass <|> readGlobbyLiteral
     where
         readSimple = do
             start <- startSpan
@@ -1480,7 +1484,7 @@ readGlob = readExtglob <|> readSimple <|> readClass <|> readGlobbyLiteral
             char '['
             negation <- charToString (oneOf "!^") <|> return ""
             leadingBracket <- charToString (oneOf "]") <|> return ""
-            s <- many (predefined <|> readNormalLiteralPart "]" <|> globchars)
+            s <- many (predefined <|> classPart <|> globchars)
             guard $ not (null leadingBracket) || not (null s)
             char ']'
             id <- endSpan start
@@ -1553,9 +1557,18 @@ prop_readKshEmptyCount = isNotOk readScript "#!/bin/ksh\n[[ a == {}(a) ]]"
 prop_readBashCountedExtglob = isNotOk readScript "#!/bin/bash\n[[ aaa == {3}(a) ]]"
 prop_readKshExtglobEscape = isOk readScript "#!/bin/ksh\n[[ id42 == @(id\\d\\d|\\)) ]]"
 prop_readBashExtglobEscape = isWarning readScript "#!/bin/bash\n[[ d == @(\\d) ]]"
+prop_readKshBracketEscape = isOk readScript "#!/bin/ksh\n[[ 4 == {1}([\\d_]) ]]"
+prop_readKshBracketOutside = isWarning readScript "#!/bin/ksh\n[[ d == [\\d_] ]]"
+prop_readKshShortest = isOk readScript "#!/bin/ksh\n[[ 12 == {2}-(\\d) ]]"
+prop_readBashShortest = isNotOk readScript "#!/bin/bash\n[[ 12 == +-(a) ]]"
 readExtglob = called "extglob" $ do
     start <- startSpan
-    op <- try $ ((:[]) <$> extglobStart <|> readKshCount) <* char '('
+    op <- try $ do
+        prefix <- (:[]) <$> extglobStart <|> readKshCount
+        shell <- parseShellType <$> getState
+        suffix <- if shell == Ksh then option "" (string "-") else return ""
+        char '('
+        return $ prefix ++ suffix
     contents <- readExtglobPart `sepBy` char '|'
     char ')'
     id <- endSpan start
@@ -1573,22 +1586,17 @@ readExtglob = called "extglob" $ do
 
 readExtglobPart = do
     start <- startSpan
-    x <- many $ choice [
-        readExtglobGroup,
-        readKshLiteral,
-        readNormalWordPart "",
-        readSpacePart,
-        readExtglobLiteral
-      ]
+    shell <- parseShellType <$> getState
+    let wordPart = if shell == Ksh then readWordPart "" kshGlob kshLiteral else readNormalWordPart ""
+    x <- many (readExtglobGroup <|> wordPart <|> readSpacePart <|> readExtglobLiteral)
     id <- endSpan start
     return $ T_NormalWord id x
   where
     -- Read one literal part at a time so a prefix like "id" in id\d
     -- doesn't consume the following character class as a normal escape.
-    readKshLiteral = do
-        shell <- parseShellType <$> getState
-        guard $ shell == Ksh
-        T_Glob `withParser` readKshClass <|> T_Literal `withParser` readNormalLiteralPart ""
+    kshLiteral = T_Glob `withParser` readKshClass <|> T_Literal `withParser` readNormalLiteralPart ""
+    -- Keep \\ distinct from a class escape when checking for duplicates.
+    kshGlob = readGlobWith (readKshClass <|> try (string "\\\\") <|> readNormalLiteralPart "]")
     readKshClass = try $ do
         backslash
         c <- oneOf "dDsSwW"
