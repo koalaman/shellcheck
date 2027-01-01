@@ -2062,8 +2062,16 @@ readIoFile = called "redirection" $ do
 readIoVariable = try $ do
     char '{'
     x <- readVariableName
+    index <- option "" readIndex
     char '}'
-    return $ "{" ++ x ++ "}"
+    return $ "{" ++ x ++ index ++ "}"
+  where
+    -- {foo[i]}>file, where unlike in assignments, the index can't have spaces
+    readIndex = do
+        char '['
+        str <- readStringForParser . many1 $ readNormalWordPart "]"
+        char ']'
+        return $ "[" ++ str ++ "]"
 
 readIoSource = try $ do
     x <- string "&" <|> readIoVariable <|> many digit
@@ -2077,6 +2085,14 @@ prop_readIoRedirect4 = isOk readIoRedirect "&> lol"
 prop_readIoRedirect5 = isOk readIoRedirect "{foo}>&2"
 prop_readIoRedirect6 = isOk readIoRedirect "{foo}<&-"
 prop_readIoRedirect7 = isOk readIoRedirect "{foo}>&1-"
+prop_readIoRedirect8 = isOk readIoRedirect "{foo[0]}>file"
+prop_readIoRedirect9 = isOk readIoRedirect "{foo[$i]}<&-"
+prop_readIoRedirect10 = isOk readIoRedirect "{foo[\"${i}\"+1]}>&2"
+prop_readIoRedirect11 = isNotOk readIoRedirect "{foo[a b]}>file"
+prop_readIoRedirect12 = isNotOk readIoRedirect "{foo[0]}"
+prop_readIoRedirect13 = isOk readScript "#!/bin/bash\n{ :; } {foo[0]}>file\n"
+prop_readIoRedirect14 = isOk readIoRedirect "{foo[${bar[1]}]}>file"
+prop_readIoRedirect15 = isOk readScript "#!/bin/bash\necho {foo[1],bar} > file\n"
 readIoRedirect = do
     start <- startSpan
     n <- readIoSource

@@ -719,14 +719,16 @@ build t = do
         T_Extglob _ _ list -> sequentially list
 
         T_FdRedirect id ('{':identifier) op -> do
-            let name = takeWhile (/= '}') identifier
+            let name = getBracedReference identifier
+            let valueType = if '[' `elem` identifier then CFValueArray else CFValueInteger
             expression <- build op
+            indices <- mapM (newNodeRange . applySingle . IdTagged id . CFReadVariable) $ getIndexReferences identifier
             rw <- newNodeRange $
                 if isClosingFileOp op
                 then applySingle $ IdTagged id $ CFReadVariable name
-                else applySingle $ IdTagged id $ CFWriteVariable name CFValueInteger
+                else applySingle $ IdTagged id $ CFWriteVariable name valueType
 
-            linkRange expression rw
+            linkRanges $ expression : indices ++ [rw]
 
 
         T_FdRedirect _ name t -> do
