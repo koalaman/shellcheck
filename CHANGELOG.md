@@ -2,6 +2,7 @@
 ### Added
 
 ### Changed
+- SC3045: Support `cd -e` and `trap -p` as specified in POSIX.1-2024
 
 ### Fixed
 

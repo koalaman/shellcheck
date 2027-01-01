@@ -158,7 +158,7 @@ prop_checkBashisms63 = verifyNot checkBashisms "#!/bin/sh\nexport -p"
 prop_checkBashisms64 = verify checkBashisms "#!/bin/sh\nreadonly -a"
 prop_checkBashisms65 = verifyNot checkBashisms "#!/bin/sh\nreadonly -p"
 prop_checkBashisms66 = verifyNot checkBashisms "#!/bin/sh\ncd -P ."
-prop_checkBashisms67 = verify checkBashisms "#!/bin/sh\ncd -P -e ."
+prop_checkBashisms67 = verifyNot checkBashisms "#!/bin/sh\ncd -P -e ."
 prop_checkBashisms68 = verify checkBashisms "#!/bin/sh\numask -p"
 prop_checkBashisms69 = verifyNot checkBashisms "#!/bin/sh\numask -S"
 prop_checkBashisms70 = verify checkBashisms "#!/bin/sh\ntrap -l"
@@ -246,6 +246,12 @@ prop_checkBashisms148 = verify checkBashisms "[ -N file ]" -- SC3064
 prop_checkBashisms149 = verify checkBashisms "[ -G file ]" -- SC3066
 prop_checkBashisms150 = verify checkBashisms "[ -O file ]" -- SC3067
 prop_checkBashisms151 = verifyNot checkBashisms "#!/bin/busybox sh\npwd | tee >(gzip > log.gz)" -- SC3001
+prop_checkBashisms152 = verify checkBashisms "#!/bin/dash\ncd -P -e ." -- SC3045
+prop_checkBashisms153 = verify checkBashisms "#!/bin/busybox sh\ncd -P -e ." -- SC3045
+prop_checkBashisms154 = verifyNot checkBashisms "#!/bin/sh\ntrap -p" -- SC3045
+prop_checkBashisms155 = verifyNot checkBashisms "#!/bin/sh\ntrap -p INT" -- SC3045
+prop_checkBashisms156 = verify checkBashisms "#!/bin/dash\ntrap -p" -- SC3045
+prop_checkBashisms157 = verify checkBashisms "#!/bin/busybox sh\ntrap -p" -- SC3045
 checkBashisms = ForShell [Sh, Dash, BusyboxSh] $ \t -> do
     params <- ask
     kludge params t
@@ -457,7 +463,7 @@ checkBashisms = ForShell [Sh, Dash, BusyboxSh] $ \t -> do
             "typeset"
             ]
         allowedFlags = Map.fromList [
-            ("cd", Just ["L", "P"]),
+            ("cd", Just $ if isDash then ["L", "P"] else ["L", "P", "e"]), -- POSIX.1-2024
             ("exec", Just []),
             ("export", Just ["p"]),
             ("hash", Just $ if isDash then ["r", "v"] else ["r"]),
@@ -465,7 +471,7 @@ checkBashisms = ForShell [Sh, Dash, BusyboxSh] $ \t -> do
             ("printf", Just []),
             ("read", Just $ if isDash || isBusyboxSh then ["r", "p"] else ["r"]),
             ("readonly", Just ["p"]),
-            ("trap", Just []),
+            ("trap", Just $ if isDash then [] else ["p"]), -- POSIX.1-2024
             ("type", Just $ if isBusyboxSh then ["p"] else []),
             ("ulimit",
               Just $
