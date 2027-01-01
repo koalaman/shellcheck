@@ -4,6 +4,7 @@
 ### Changed
 
 ### Fixed
+- SC2318: Checking a single `local a=1 b=2` no longer doubles memory usage
 
 ### Added
 

@@ -38,6 +38,7 @@ import ShellCheck.Regex
 
 import Control.Monad
 import Control.Monad.RWS
+import Control.Monad.Writer (execWriter)
 import Data.Char
 import Data.Functor.Identity
 import qualified Data.Graph.Inductive.Graph as G
@@ -1661,6 +1662,8 @@ prop_checkBackreferencingDeclaration4 = verify (checkBackreferencingDeclaration 
 prop_checkBackreferencingDeclaration5 = verify (checkBackreferencingDeclaration "declare") "declare x=var $x=1"
 prop_checkBackreferencingDeclaration6 = verify (checkBackreferencingDeclaration "declare") "declare x=var $x=1"
 prop_checkBackreferencingDeclaration7 = verify (checkBackreferencingDeclaration "declare") "declare x=var $k=$x"
+prop_checkBackreferencingDeclaration8 = verify (checkBackreferencingDeclaration "local") "local x=1 y=\"$(echo \"${z:-$(echo \"$x\")}\")\""
+prop_checkBackreferencingDeclaration9 = verifyNot (checkBackreferencingDeclaration "local") "local x=1 y=\"$(echo \"$z\")\"; echo \"$x\""
 checkBackreferencingDeclaration cmd = CommandCheck (Exactly cmd) check
   where
     check t = do
@@ -1686,7 +1689,8 @@ checkBackreferencingDeclaration cmd = CommandCheck (Exactly cmd) check
     findReferences cfga list = do
         let graph = CF.graph cfga
         let nodesMap = CF.tokenToNodes cfga
-        let nodes = S.unions $ map (\id -> M.findWithDefault S.empty id nodesMap) $ map getId $ list
+        let ids = execWriter $ mapM_ (doAnalysis (\t -> tell [getId t])) list
+        let nodes = S.unions $ map (\id -> M.findWithDefault S.empty id nodesMap) ids
         let labels = mapMaybe (G.lab graph) $ S.toList nodes
         let references = M.fromList $ concatMap refFromLabel labels
         return references
