@@ -2572,6 +2572,9 @@ prop_checkUnused69 = verifyNotTree checkUnusedAssignments "var=1;if test -n \"$v
 prop_checkUnused70 = verifyNotTree checkUnusedAssignments "if [ -z \"$x\" ]; then echo 'x is not set'; fi"
 prop_checkUnused71 = verifyTree checkUnusedAssignments "x=\"${x:-1}\""
 prop_checkUnused72 = verifyTree checkUnusedAssignments ": \"${x:=1}\""
+prop_checkUnused73 = verifyNotTree checkUnusedAssignments "i=1; exec {fds[i]}>&1; echo \"${fds[1]}\""
+prop_checkUnused74 = verifyNotTree checkUnusedAssignments "i=1; fds=(3 4); exec {fds[$i]}>&-"
+prop_checkUnused75 = verifyTree checkUnusedAssignments "exec {fds[0]}>&1"
 
 checkUnusedAssignments params t = execWriter (mapM_ warnFor unused)
   where
@@ -2739,6 +2742,9 @@ prop_checkUnassignedReferences57 = verifyNotTree checkUnassignedReferences "f() 
 prop_checkUnassignedReferences58 = verifyTree checkUnassignedReferences "echo $stderr"
 prop_checkUnassignedReferences59 = verifyNotTree checkUnassignedReferences "compgen -V files -G '*'; echo \"${files[@]}\""
 prop_checkUnassignedReferences60 = verifyNotTree checkUnassignedReferences "compgen -A function -V funcs; echo \"${funcs[@]}\""
+prop_checkUnassignedReferences61 = verifyNotTree checkUnassignedReferences "exec {fds[0]}>&1; echo \"${fds[0]}\""
+prop_checkUnassignedReferences62 = verifyTree checkUnassignedReferences "exec {fds[0]}> \"$file\""
+prop_checkUnassignedReferences63 = verifyNotTree checkUnassignedReferences "declare -A fds; exec {fds[out]}>&1; echo \"${fds[out]}\""
 
 checkUnassignedReferences = checkUnassignedReferences' False
 checkUnassignedReferences' includeGlobals params t = warnings
@@ -2796,8 +2802,12 @@ checkUnassignedReferences' includeGlobals params t = warnings
 
     -- ${foo[bar baz]} may not be referencing bar/baz. Just skip these.
     -- We can also have ${foo:+$foo} should be treated like [[ -n $foo ]] && echo $foo
-    isException var t = any shouldExclude $ getPath (parentMap params) t
+    isException var t = isIoIndex t || any shouldExclude (getPath (parentMap params) t)
       where
+        -- Same for {foo[bar]}>file, but not for variables in the filename
+        isIoIndex (T_FdRedirect _ ('{':str) _) = getBracedReference str /= var
+        isIoIndex _ = False
+
         shouldExclude t =
             case t of
                 (T_DollarBraced _ _ l) ->

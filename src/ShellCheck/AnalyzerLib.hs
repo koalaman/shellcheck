@@ -577,7 +577,8 @@ getModifiedVariables t =
             return (t, t, getBracedReference string, DataString $ SourceFrom [l])
 
         T_FdRedirect _ ('{':var) op -> -- {foo}>&2 modifies foo
-            [(t, t, takeWhile (/= '}') var, DataString SourceInteger) | not $ isClosingFileOp op]
+            let dataType = if '[' `elem` var then DataArray else DataString
+            in [(t, t, getBracedReference var, dataType SourceInteger) | not $ isClosingFileOp op]
 
         T_CoProc _ Nothing _ ->
             [(t, t, "COPROC", DataArray SourceInteger)]
@@ -842,7 +843,8 @@ getReferencedVariables parents t =
             else []
 
         T_FdRedirect _ ('{':var) op -> -- {foo}>&- references and closes foo
-            [(t, t, takeWhile (/= '}') var) | isClosingFileOp op]
+            [(t, t, getBracedReference var) | isClosingFileOp op]
+            ++ [(t, t, x) | x <- getIndexReferences var]
         x -> getReferencedVariableCommand x
   where
     -- Try to reduce false positives for unused vars only referenced from evaluated vars

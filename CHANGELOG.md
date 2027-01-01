@@ -4,6 +4,7 @@
 ### Changed
 
 ### Fixed
+- Redirections to file descriptors in array elements, such as `{fds[0]}>file`, are now parsed
 
 ### Added
 
