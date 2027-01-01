@@ -180,7 +180,8 @@ data CFGResult = CFGResult {
     cfGraph :: CFGraph,
     -- Map from Id to nominal start&end node (i.e. assuming normal execution without exits)
     cfIdToRange :: M.Map Id (Node, Node),
-    -- A set of all nodes belonging to an Id, recursively
+    -- The set of nodes created for an Id itself. Nodes for nested tokens are
+    -- listed under those tokens only, to keep this linear in the graph size.
     cfIdToNodes :: M.Map Id (S.Set Node),
     -- An array (from,to) saying whether 'from' postdominates 'to'
     cfPostDominators :: Array Node [Node]
@@ -209,6 +210,18 @@ buildGraph params root =
         }
     in
         result
+
+prop_testIdToNodesIsNotRecursive =
+    [Id 1] == [id | (id, nodes) <- M.toList (cfIdToNodes result), any (`S.member` nodes) readers]
+  where
+    result = buildGraph params $
+        T_NormalWord (Id 3) [T_DoubleQuoted (Id 2) [T_DollarBraced (Id 1) True (T_Literal (Id 0) "x")]]
+    readers = [n | (n, CFApplyEffects [IdTagged _ (CFReadVariable "x")]) <- labNodes (cfGraph result)]
+    params = CFGParameters {
+        cfLastpipe = False,
+        cfPipefail = False,
+        cfSourceAsBoundary = False
+    }
 
 remapGraph :: M.Map Node Node -> CFW -> CFW
 remapGraph remap (nodes, edges, mapping, assoc) =
@@ -350,7 +363,7 @@ data CFContext = CFContext {
     cfIsCondition :: Bool,
     cfIsFunction :: Bool,
     cfLoopStack :: [(Node, Node)],
-    cfTokenStack :: [Id],
+    cfCurrentToken :: Maybe Id,
     cfExitTarget :: Maybe Node,
     cfReturnTarget :: Maybe Node,
     cfParameters :: CFGParameters
@@ -359,7 +372,7 @@ newCFContext params = CFContext {
     cfIsCondition = False,
     cfIsFunction = False,
     cfLoopStack = [],
-    cfTokenStack = [],
+    cfCurrentToken = Nothing,
     cfExitTarget = Nothing,
     cfReturnTarget = Nothing,
     cfParameters = params
@@ -372,9 +385,9 @@ type CFW = ([LNode CFNode], [LEdge CFEdge], [(Id, (Node, Node))], [(Id, Node)])
 newNode :: CFNode -> CFM Node
 newNode label = do
     n <- get
-    stack <- asks cfTokenStack
+    token <- asks cfCurrentToken
     put (n+1)
-    tell ([(n, label)], [], [], map (\c -> (c, n)) stack)
+    tell ([(n, label)], [], [], map (\c -> (c, n)) $ maybeToList token)
     return n
 
 newNodeRange :: CFNode -> CFM Range
@@ -396,9 +409,9 @@ withFunctionScope p = do
     body <- local (\c -> c { cfReturnTarget = Just end, cfIsFunction = True }) p
     linkRanges [body, nodeToRange end]
 
--- Anything that happens recursively in f will be attributed to this id
+-- Anything that happens in f will be attributed to this id, unless nested under another
 under :: Id -> CFM a -> CFM a
-under id f = local (\c -> c { cfTokenStack = id:(cfTokenStack c) }) f
+under id f = local (\c -> c { cfCurrentToken = Just id }) f
 
 nodeToRange :: Node -> Range
 nodeToRange n = Range n n
