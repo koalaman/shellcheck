@@ -3503,6 +3503,13 @@ prop_checkUncheckedCdInFunction5 = verifyTree checkUncheckedCdPushdPopd "foo() {
 prop_checkUncheckedCdInFunction6 = verifyTree checkUncheckedCdPushdPopd "foo() { cd /abc; return | cat; }"
 prop_checkUncheckedCdInFunction7 = verifyNotTree checkUncheckedCdPushdPopd "foo() { cd /abc; return $?; }"
 prop_checkUncheckedCdInFunction8 = verifyNotTree checkUncheckedCdPushdPopd "foo() { cd /abc; exit $?; }"
+prop_checkUncheckedCdFix1 = verifyTreeFix checkUncheckedCdPushdPopd "cd foo; rm bar" "cd foo || exit; rm bar"
+prop_checkUncheckedCdFix2 = verifyTreeFix checkUncheckedCdPushdPopd "[ -d foo ] && cd foo; bar" "[ -d foo ] && { cd foo || exit; }; bar"
+prop_checkUncheckedCdFix3 = verifyTreeFix checkUncheckedCdPushdPopd "! test -e a && mkdir a && pushd a > b # c" "! test -e a && { mkdir a && pushd a > b || exit; } # c"
+prop_checkUncheckedCdFix4 = verifyTreeFix checkUncheckedCdPushdPopd "(( $# )) && cd \"$1\"" "(( $# )) && { cd \"$1\" || exit; }"
+prop_checkUncheckedCdFix5 = verifyTreeFix checkUncheckedCdPushdPopd "mkdir foo && cd foo" "mkdir foo && cd foo || exit"
+prop_checkUncheckedCdFix6 = verifyTreeFix checkUncheckedCdPushdPopd "[ -d foo ] || mkdir foo && cd foo" "[ -d foo ] || mkdir foo && cd foo || exit"
+prop_checkUncheckedCdFix7 = verifyTreeFix checkUncheckedCdPushdPopd "[ -d foo ] && { cd foo; bar; }" "[ -d foo ] && { cd foo || exit; bar; }"
 
 checkUncheckedCdPushdPopd params root =
     if hasErrexit params then
@@ -3517,9 +3524,25 @@ checkUncheckedCdPushdPopd params root =
             && not (isCondition $ getPath (parentMap params) t) =
                 warnWithFix (getId t) 2164
                     ("Use '" ++ name ++ " ... || exit' or '" ++ name ++ " ... || return' in case " ++ name ++ " fails.")
-                    (fixWith [replaceEnd (getId t) params 0 " || exit"])
+                    (fixWith $ fixFor t)
         where name = getName t
     checkElement _ = return ()
+    -- In `[ -d foo ] && cd foo || exit`, a false test would exit too. Group what follows the test.
+    fixFor t =
+        case getPath (parentMap params) t of
+            _ NE.:| _ : T_Pipeline _ _ [_] : T_AndIf _ lhs _ : _ | canFailFromTest lhs ->
+                [replaceStart (getId $ afterLastTest lhs t) params 0 "{ ", replaceEnd (getId t) params 0 " || exit; }"]
+            _ -> [replaceEnd (getId t) params 0 " || exit"]
+    afterLastTest (T_AndIf _ lhs rhs) next | not (canFailFromTest rhs) = afterLastTest lhs rhs
+    afterLastTest _ next = next
+    -- Whether a list may be false just because of a test, and not because a command failed
+    canFailFromTest t =
+        case t of
+            T_AndIf _ lhs rhs -> canFailFromTest lhs || canFailFromTest rhs
+            T_OrIf _ _ rhs -> canFailFromTest rhs
+            T_Banged _ cmd -> canFailFromTest cmd
+            T_Pipeline _ _ [T_Redirecting _ _ T_Arithmetic {}] -> True
+            _ -> isTestCommand t
     getName t = fromMaybe "" $ getCommandName t
     isLastCommandInFunction t =
         go $ NE.tail $ getPath (parentMap params) t
